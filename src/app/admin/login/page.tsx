@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
+import { createPageMetadata } from "../../lib/seo";
 import {
   bootstrapIsConfigured,
   dashboardIsConfigured,
@@ -9,6 +10,13 @@ import {
 import { getDashboardAccountCount } from "../../lib/admin-users-data";
 
 export const instant = false;
+
+export const metadata = createPageMetadata({
+  title: "Admin Login",
+  description: "Private News Square dashboard sign-in.",
+  path: "/admin/login",
+  noindex: true,
+});
 
 type LoginSearchParams = Promise<{ error?: string }>;
 

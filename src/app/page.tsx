@@ -5,6 +5,7 @@ import { HeroSlider } from "./components/HeroSlider";
 import { BannerSlider } from "./components/BannerSlider";
 import { NewsCard } from "./components/NewsCard";
 import { SiteFooter, SiteHeader } from "./components/SiteChrome";
+import { createPageMetadata, siteDescription } from "./lib/seo";
 import {
   displayTermName,
   formatPublishedDate,
@@ -17,6 +18,12 @@ import {
   truncateText,
   type NewsPost,
 } from "./lib/news";
+
+export const metadata = createPageMetadata({
+  title: "हिंदी समाचार",
+  description: siteDescription,
+  path: "/",
+});
 
 const homepageTopics = [
   { slug: "political-news", eyebrow: "नीति और नेतृत्व", title: "राजनीति" },

@@ -1,15 +1,17 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { ContactForm } from "../components/ContactForm";
 import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 import { getLatestPosts, getTaxonomyTerms } from "../lib/news";
+import { createPageMetadata } from "../lib/seo";
 import { siteContact, siteSocialLinks } from "../lib/site-info";
 
-export const metadata: Metadata = {
-  title: "Contact News Square",
-  description: "Contact News Square for news tips, advertising, and editorial requests.",
-};
+export const metadata = createPageMetadata({
+  title: "संपर्क करें",
+  description:
+    "News Square से खबर, विज्ञापन या संपादकीय सुझाव के लिए संपर्क करें।",
+  path: "/contact",
+});
 
 export const instant = false;
 

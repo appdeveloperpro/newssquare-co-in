@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -10,12 +11,55 @@ import {
   getTaxonomyTerms,
   newsTermHref,
 } from "../lib/news";
+import { createPageMetadata } from "../lib/seo";
 
 type NewsSearchParams = Promise<{
   type?: string;
   slug?: string;
   page?: string;
 }>;
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: NewsSearchParams;
+}): Promise<Metadata> {
+  await connection();
+  const params = await searchParams;
+  const filter = getFilterFromSearchParams(params.type, params.slug);
+  const terms = filter ? await getTaxonomyTerms() : [];
+  const currentTerm = filter
+    ? terms.find(
+        (term) =>
+          term.taxonomy === (filter.type === "tag" ? "post_tag" : "category") &&
+          term.slug === filter.slug,
+      )
+    : undefined;
+  const title = currentTerm
+    ? `${displayTermName(currentTerm.name)} की खबरें`
+    : "ताज़ा खबरें";
+  const description = currentTerm
+    ? `${displayTermName(currentTerm.name)} से जुड़ी ताज़ा खबरें और अपडेट News Square पर पढ़ें।`
+    : "News Square पर एटा, उत्तर प्रदेश और देश-दुनिया की ताज़ा हिंदी खबरें पढ़ें।";
+  const [pathname, queryString = ""] = (
+    currentTerm ? newsTermHref(currentTerm) : "/news"
+  ).split("?", 2);
+  const search = new URLSearchParams(queryString);
+  const pageNumber = Number.parseInt(params.page ?? "1", 10);
+  if (Number.isFinite(pageNumber) && pageNumber > 1) {
+    search.set("page", String(Math.min(1000, pageNumber)));
+  }
+  const searchString = search.toString();
+
+  return createPageMetadata({
+    title,
+    description,
+    path: searchString ? `${pathname}?${searchString}` : pathname,
+    noindex:
+      (filter !== undefined && currentTerm === undefined) ||
+      (currentTerm?.taxonomy === "post_tag" && currentTerm.count < 3),
+  });
+}
 
 async function NewsIndexContent({
   searchParams,

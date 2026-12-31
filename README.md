@@ -39,6 +39,15 @@ public app domain changes. The build command generates Prisma Client and applies
 checked-in Prisma migrations before building Next.js, so `DATABASE_URL` must
 reach the Hostinger database during builds. Do not set `LEGACY_DATABASE_URL`
 on the live site unless you are intentionally performing the one-time import.
+Set `GOOGLE_SITE_VERIFICATION` to the token from Google Search Console when
+verifying the production domain. The app publishes `/robots.txt`, `/sitemap.xml`,
+and branded icon/manifest files automatically. Keep `APP_ORIGIN` pointed at the
+exact public app hostname so canonical URLs, sitemaps, and social previews never
+reference localhost or an old domain.
+Article previews use each post's existing public featured-image URL, with a
+branded fallback when a post has no image. When moving away from WordPress,
+keep those image URLs publicly reachable or migrate the media and update the
+stored URLs before switching the domain.
 
 To migrate the existing news, restore the WordPress SQL dump into a separate
 staging database accessible from the machine running the importer, set
@@ -56,6 +65,11 @@ deploy. WordPress users, plugin tables, comments, and backups are not imported.
 ## Features
 
 - Public news listings, article pages, category/tag filters, and banner slides.
+- Per-article canonical, Open Graph, Twitter Card, and NewsArticle metadata;
+  sitemap, robots rules, and branded web/app icons.
+- Facebook, WhatsApp, X, and LinkedIn share links on each article. Instagram
+  has no general web share URL, so the article offers the native device share
+  menu and a copy-link action instead.
 - Admin tools for creating, editing, publishing, trashing, and restoring
   articles, plus dashboard accounts, activity, and notifications.
 - Signed HTTP-only admin sessions expire after eight hours. Access changes and

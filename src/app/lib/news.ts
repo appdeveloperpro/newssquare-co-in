@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import sanitizeHtml from "sanitize-html";
 import { prisma } from "./db";
 
@@ -21,6 +22,7 @@ export type NewsPost = {
   title: string;
   excerpt: string;
   publishedAt: string;
+  updatedAt: string;
   imageUrl: string | null;
   categories: NewsTerm[];
   tags: NewsTerm[];
@@ -44,6 +46,7 @@ const postListSelection = {
   title: true,
   excerpt: true,
   publishedAt: true,
+  updatedAt: true,
   imageUrl: true,
   categories: { select: { name: true, slug: true } },
   tags: { select: { name: true, slug: true } },
@@ -100,6 +103,7 @@ function toNewsPost(post: {
   title: string;
   excerpt: string;
   publishedAt: Date;
+  updatedAt: Date;
   imageUrl: string | null;
   categories: { name: string; slug: string }[];
   tags: { name: string; slug: string }[];
@@ -111,6 +115,7 @@ function toNewsPost(post: {
     title: post.title,
     excerpt: plainText(post.excerpt || post.title),
     publishedAt: post.publishedAt.toISOString(),
+    updatedAt: post.updatedAt.toISOString(),
     imageUrl: safeImageUrl(post.imageUrl),
     categories: post.categories.map((term) => ({
       taxonomy: "category",
@@ -242,7 +247,7 @@ export async function getHotelBannerSlides(): Promise<BannerImage[]> {
   });
 }
 
-export async function getNewsPost(
+export const getNewsPost = cache(async function getNewsPost(
   source: NewsSource,
   id: number,
 ): Promise<(NewsPost & { content: string }) | null> {
@@ -290,7 +295,7 @@ export async function getNewsPost(
       allowedSchemes: ["http", "https", "mailto"],
     }),
   };
-}
+});
 
 export function newsPostHref(post: Pick<NewsPost, "source" | "id">): string {
   return `/news/${post.source}/${post.id}`;

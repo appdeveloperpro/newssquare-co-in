@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
 import { LegalPage, type LegalSection } from "../components/LegalPage";
+import { createPageMetadata } from "../lib/seo";
 
-export const metadata: Metadata = {
-  title: "Terms & Conditions | News Square",
+export const metadata = createPageMetadata({
+  title: "Terms & Conditions",
   description: "Terms for accessing and using the News Square website.",
-};
+  path: "/terms-and-conditions",
+});
 
 export const instant = false;
 
