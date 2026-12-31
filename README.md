@@ -11,8 +11,10 @@ does not query WordPress tables at runtime.
    for the one-time content import.
 2. Copy `.env.example` to `.env`. Set `DATABASE_URL` to the new app database,
    `LEGACY_DATABASE_URL` to the database containing the imported WordPress SQL
-   dump, and choose private dashboard secrets. Use a bootstrap password of at
-   least 12 characters and a session secret of at least 32 characters.
+   dump, and choose private dashboard secrets. The importer loads `.env.local`
+   before `.env` when both exist; process environment variables take precedence.
+   Use a bootstrap password of at least 12 characters and a session secret of
+   at least 32 characters.
 3. Run `npm install`, then `npm run db:deploy` to create the app-owned schema.
 4. If migrating existing content, import `newssquareco_wp527.sql` into a
    separate staging database, confirm `LEGACY_DATABASE_URL` points to it, and
@@ -36,9 +38,12 @@ reach the Hostinger database during builds. Do not set `LEGACY_DATABASE_URL`
 on the live site unless you are intentionally performing the one-time import.
 
 To migrate the existing news, restore the WordPress SQL dump into a separate
-staging database accessible from your development machine, set
+staging database accessible from the machine running the importer, set
 `LEGACY_DATABASE_URL` to that staging database and `DATABASE_URL` to the
-empty Hostinger database, then run `npm run db:import-wordpress` once. If
+empty Hostinger database, then run `npm run db:import-wordpress` once. When
+running locally, `127.0.0.1` refers to your computer, not Hostinger; use a
+remote MySQL hostname or run the importer on Hostinger for an internal
+`127.0.0.1` database URL. If
 preserving existing dashboard accounts is required, the source must also
 contain `ns_admin_accounts`, `ns_admin_activity`, and
 `ns_admin_notifications`; the WordPress dump alone does not include them.

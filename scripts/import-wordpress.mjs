@@ -1,4 +1,4 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import { PrismaClient } from "@prisma/client";
 import {
@@ -7,6 +7,9 @@ import {
   parseNullableLegacyUtcDate,
   parseWordPressPublishedAt,
 } from "./import-wordpress-utils.mjs";
+
+dotenv.config({ path: ".env.local" });
+dotenv.config();
 
 const prisma = new PrismaClient();
 const legacyUrl = process.env.LEGACY_DATABASE_URL;
