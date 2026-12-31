@@ -30,9 +30,10 @@ does not query WordPress tables at runtime.
 
 Create a new empty MySQL database and user in Hostinger, then set
 `DATABASE_URL`, `DASHBOARD_PASSWORD`, and `DASHBOARD_SESSION_SECRET` in the
-deployment environment. Apply the checked-in Prisma migrations with
-`npm run db:deploy` during deployment. Do not set `LEGACY_DATABASE_URL` on the
-live site unless you are intentionally performing the one-time import.
+deployment environment. The build command generates Prisma Client and applies
+checked-in Prisma migrations before building Next.js, so `DATABASE_URL` must
+reach the Hostinger database during builds. Do not set `LEGACY_DATABASE_URL`
+on the live site unless you are intentionally performing the one-time import.
 
 To migrate the existing news, restore the WordPress SQL dump into a separate
 staging database accessible from your development machine, set
