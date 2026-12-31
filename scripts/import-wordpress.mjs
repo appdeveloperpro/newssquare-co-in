@@ -194,12 +194,13 @@ async function main() {
     uri: legacyUrl,
     dateStrings: true,
   });
+  let dashboard = null;
   try {
     const sources = await Promise.all([
       loadSource(legacy, "wp"),
       loadSource(legacy, "wpos"),
     ]);
-    const dashboard = await loadDashboardData(legacy);
+    dashboard = await loadDashboardData(legacy);
     let importedPostId =
       sources.reduce(
         (maximum, source) =>
