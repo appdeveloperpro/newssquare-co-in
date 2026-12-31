@@ -212,6 +212,25 @@ export async function getLatestPosts(limit = 8): Promise<NewsPost[]> {
   return rows.map(toNewsPost);
 }
 
+export async function getCategoryPosts(
+  slug: string,
+  limit = 8,
+  excludedIds: number[] = [],
+): Promise<NewsPost[]> {
+  const safeLimit = Math.min(24, Math.max(1, Math.floor(limit)));
+  const rows = await prisma.post.findMany({
+    where: {
+      status: "publish",
+      categories: { some: { slug } },
+      ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
+    },
+    orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
+    take: safeLimit,
+    select: postListSelection,
+  });
+  return rows.map(toNewsPost);
+}
+
 export async function getHotelBannerSlides(): Promise<BannerImage[]> {
   const slides = await prisma.bannerSlide.findMany({
     orderBy: { position: "asc" },

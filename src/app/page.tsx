@@ -8,6 +8,7 @@ import { SiteFooter, SiteHeader } from "./components/SiteChrome";
 import {
   displayTermName,
   formatPublishedDate,
+  getCategoryPosts,
   getHotelBannerSlides,
   getLatestPosts,
   getTaxonomyTerms,
@@ -16,6 +17,14 @@ import {
   truncateText,
   type NewsPost,
 } from "./lib/news";
+
+const homepageTopics = [
+  { slug: "political-news", eyebrow: "नीति और नेतृत्व", title: "राजनीति" },
+  { slug: "crime-news", eyebrow: "कानून-व्यवस्था", title: "अपराध" },
+  { slug: "education-news", eyebrow: "स्कूल और शिक्षा", title: "शिक्षा" },
+  { slug: "health-news", eyebrow: "सेहत से जुड़ी खबरें", title: "स्वास्थ्य" },
+  { slug: "sports-news", eyebrow: "खेल जगत", title: "खेल" },
+] as const;
 
 function heroSlides(posts: NewsPost[]) {
   return posts.map((post) => ({
@@ -41,6 +50,31 @@ async function HomeContent() {
   const latestPosts = posts.slice(7);
   const categories = terms.filter((term) => term.taxonomy === "category");
   const tags = terms.filter((term) => term.taxonomy === "post_tag").slice(0, 12);
+  const existingPostIds = posts.map((post) => post.id);
+  const topicCandidates = await Promise.all(
+    homepageTopics.map(async (topic) => {
+      const term = categories.find((category) => category.slug === topic.slug);
+      if (!term || term.count === 0) {
+        return null;
+      }
+      return {
+        ...topic,
+        term,
+        posts: await getCategoryPosts(topic.slug, 8, existingPostIds),
+      };
+    }),
+  );
+  const usedPostIds = new Set(existingPostIds);
+  const topicSections = topicCandidates.flatMap((topic) => {
+    if (!topic) {
+      return [];
+    }
+    const sectionPosts = topic.posts
+      .filter((post) => !usedPostIds.has(post.id))
+      .slice(0, 3);
+    sectionPosts.forEach((post) => usedPostIds.add(post.id));
+    return sectionPosts.length > 0 ? [{ ...topic, posts: sectionPosts }] : [];
+  });
 
   return (
     <div className="news-site">
@@ -158,6 +192,37 @@ async function HomeContent() {
             <p className="news-empty">और खबरें जल्द ही यहां दिखाई देंगी।</p>
           )}
         </section>
+
+        {topicSections.map((section) => (
+          <section
+            className="latest-section"
+            key={section.slug}
+            aria-labelledby={`home-topic-${section.slug}`}
+          >
+            <div className="latest-title">
+              <div>
+                <p className="eyebrow">{section.eyebrow}</p>
+                <h2 id={`home-topic-${section.slug}`}>
+                  {section.title} की खबरें
+                </h2>
+              </div>
+              <Link
+                className="latest-counter"
+                href={newsTermHref(section.term)}
+              >
+                सभी खबरें <span>↗</span>
+              </Link>
+            </div>
+            <div className="news-grid">
+              {section.posts.map((post) => (
+                <NewsCard
+                  key={`${post.source}-${post.id}`}
+                  post={post}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
 
         <section className="latest-section">
           <div className="latest-title">
