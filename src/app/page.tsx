@@ -1,69 +1,213 @@
-import Image from "next/image";
+import Link from "next/link";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { HeroSlider } from "./components/HeroSlider";
+import { BannerSlider } from "./components/BannerSlider";
+import { NewsCard } from "./components/NewsCard";
+import { SiteFooter, SiteHeader } from "./components/SiteChrome";
+import {
+  displayTermName,
+  formatPublishedDate,
+  getHotelBannerSlides,
+  getLatestPosts,
+  getTaxonomyTerms,
+  newsPostHref,
+  newsTermHref,
+  truncateText,
+  type NewsPost,
+} from "./lib/news";
+
+function heroSlides(posts: NewsPost[]) {
+  return posts.map((post) => ({
+    id: `${post.source}-${post.id}`,
+    category: post.categories[0]?.name ?? "ताज़ा खबर",
+    title: truncateText(post.title, 52),
+    description: post.excerpt,
+    href: newsPostHref(post),
+    image: post.imageUrl,
+    imageDescription: post.title,
+  }));
+}
+
+async function HomeContent() {
+  await connection();
+  const [posts, terms, hotelBanners] = await Promise.all([
+    getLatestPosts(12),
+    getTaxonomyTerms(),
+    getHotelBannerSlides(),
+  ]);
+  const featuredPosts = posts.slice(0, 4);
+  const sidePosts = posts.slice(4, 7);
+  const latestPosts = posts.slice(7);
+  const categories = terms.filter((term) => term.taxonomy === "category");
+  const tags = terms.filter((term) => term.taxonomy === "post_tag").slice(0, 12);
+
+  return (
+    <div className="news-site">
+      <SiteHeader posts={posts} terms={terms} />
+      <main id="top" className="page-width main-content">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">बड़ी खबरें, साफ़ नज़र</p>
+            <h1>आज की सुर्खियां</h1>
+          </div>
+          <Link className="heading-note" href="/news">
+            सभी खबरें देखें ↗
+          </Link>
+        </div>
+
+        <section className="lead-grid" aria-label="प्रमुख खबरें">
+          {featuredPosts.length > 0 ? (
+            <HeroSlider slides={heroSlides(featuredPosts)} />
+          ) : (
+            <div className="empty-hero">
+              <p className="eyebrow">NEWS SQUARE</p>
+              <h2>खबरें जल्द ही यहां दिखाई देंगी।</h2>
+            </div>
+          )}
+          <div className="side-stories">
+            <div className="side-heading">
+              <h2>नज़र में</h2>
+              <span>ताज़ा</span>
+            </div>
+            {sidePosts.map((post) => (
+              <article className="side-story" key={`${post.source}-${post.id}`}>
+                <Link
+                  className={`story-image side-image${post.imageUrl ? " has-image" : ""}`}
+                  href={newsPostHref(post)}
+                  aria-label={post.title}
+                  style={
+                    post.imageUrl
+                      ? { backgroundImage: `url("${post.imageUrl}")` }
+                      : undefined
+                  }
+                />
+                <div className="side-copy">
+                  <span className="story-category">
+                    {post.categories[0]?.name ?? "ताज़ा खबर"}
+                  </span>
+                  <h3>
+                    <Link href={newsPostHref(post)}>{post.title}</Link>
+                  </h3>
+                  <p>{formatPublishedDate(post.publishedAt)}</p>
+                </div>
+                <Link
+                  className="side-arrow"
+                  href={newsPostHref(post)}
+                  aria-label={`पढ़ें: ${post.title}`}
+                >
+                  ↗
+                </Link>
+              </article>
+            ))}
+            {posts.length === 0 && (
+              <p className="news-empty">अभी कोई प्रकाशित खबर उपलब्ध नहीं है।</p>
+            )}
+          </div>
+        </section>
+
+        <section
+          id="top-news-banners"
+          className="topic-banner-layout"
+          aria-label="Top news and featured banners"
+        >
+          <aside className="topic-sidebar">
+            <div className="topic-sidebar-heading">
+              <p className="eyebrow">EXPLORE BY CATEGORY</p>
+              <h2>Top News</h2>
+            </div>
+            <nav className="topic-sidebar-list" aria-label="समाचार श्रेणियां">
+              {categories.slice(0, 14).map((category) => (
+                <Link
+                  className="topic-sidebar-link"
+                  href={newsTermHref(category)}
+                  key={category.slug}
+                >
+                  <span>{displayTermName(category.name)}</span>
+                  <span className="topic-sidebar-count">
+                    {category.count.toLocaleString("hi-IN")}
+                  </span>
+                </Link>
+              ))}
+            </nav>
+          </aside>
+          <BannerSlider slides={hotelBanners} />
+        </section>
+
+        <section id="latest" className="latest-section">
+          <div className="latest-title">
+            <div>
+              <p className="eyebrow">आपकी रुचि, आपकी खबर</p>
+              <h2>ताज़ा खबरें</h2>
+            </div>
+            <Link className="latest-counter" href="/news">
+              सभी खबरें <span>↗</span>
+            </Link>
+          </div>
+          {latestPosts.length > 0 ? (
+            <div className="news-grid latest-news-grid">
+              {latestPosts.map((post) => (
+                <NewsCard
+                  key={`${post.source}-${post.id}`}
+                  post={post}
+                  horizontal
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="news-empty">और खबरें जल्द ही यहां दिखाई देंगी।</p>
+          )}
+        </section>
+
+        <section className="latest-section">
+          <div className="latest-title">
+            <div>
+              <p className="eyebrow">विषय के अनुसार</p>
+              <h2>श्रेणियां और टैग</h2>
+            </div>
+            <span className="latest-counter">NEWS SQUARE • हिंदी</span>
+          </div>
+          <div className="topic-grid">
+            {[...categories, ...tags].map((term, index) => (
+              <Link
+                className="topic-card"
+                href={newsTermHref(term)}
+                key={`${term.taxonomy}-${term.slug}`}
+              >
+                <span className="topic-number">{String(index + 1).padStart(2, "0")}</span>
+                <span className="topic-name">{displayTermName(term.name)}</span>
+                <span className="topic-arrow" aria-hidden="true">
+                  ↗
+                </span>
+              </Link>
+            ))}
+            {terms.length === 0 && (
+              <p className="news-empty">श्रेणियां और टैग उपलब्ध नहीं हैं।</p>
+            )}
+          </div>
+        </section>
+
+        <section className="home-about-strip" aria-labelledby="home-about-title">
+          <div className="home-about-copy">
+            <p className="eyebrow">NEWS SQUARE • हिंदी</p>
+            <h2 id="home-about-title">स्थानीय खबरों से राष्ट्रीय सुर्खियों तक</h2>
+            <p>ताज़ा खबरें, स्थानीय अपडेट और विषयवार समाचार — सब एक जगह।</p>
+          </div>
+          <div className="home-about-actions">
+            <Link href="/news">सभी खबरें देखें <span aria-hidden="true">↗</span></Link>
+            <Link href="/contact">संपर्क करें</Link>
+          </div>
+        </section>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
 
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <Suspense fallback={<div className="page-width page-loading">खबरें लोड हो रही हैं…</div>}>
+      <HomeContent />
+    </Suspense>
   );
 }
