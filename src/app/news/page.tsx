@@ -9,6 +9,7 @@ import {
   getFilterFromSearchParams,
   getNewsPage,
   getTaxonomyTerms,
+  newsTermMatchesSlug,
   newsTermHref,
 } from "../lib/news";
 import { createPageMetadata } from "../lib/seo";
@@ -17,7 +18,12 @@ type NewsSearchParams = Promise<{
   type?: string;
   slug?: string;
   page?: string;
+  q?: string | string[];
 }>;
+
+function getSearchQuery(value: string | string[] | undefined): string {
+  return typeof value === "string" ? value.trim().slice(0, 120) : "";
+}
 
 export async function generateMetadata({
   searchParams,
@@ -27,24 +33,32 @@ export async function generateMetadata({
   await connection();
   const params = await searchParams;
   const filter = getFilterFromSearchParams(params.type, params.slug);
+  const searchQuery = getSearchQuery(params.q);
   const terms = filter ? await getTaxonomyTerms() : [];
   const currentTerm = filter
     ? terms.find(
         (term) =>
           term.taxonomy === (filter.type === "tag" ? "post_tag" : "category") &&
-          term.slug === filter.slug,
+          newsTermMatchesSlug(term.slug, filter.slug),
       )
     : undefined;
-  const title = currentTerm
-    ? `${displayTermName(currentTerm.name)} की खबरें`
-    : "ताज़ा खबरें";
-  const description = currentTerm
-    ? `${displayTermName(currentTerm.name)} से जुड़ी ताज़ा खबरें और अपडेट News Square पर पढ़ें।`
-    : "News Square पर एटा, उत्तर प्रदेश और देश-दुनिया की ताज़ा हिंदी खबरें पढ़ें।";
+  const title = searchQuery
+    ? `“${searchQuery}” के खोज परिणाम`
+    : currentTerm
+      ? `${displayTermName(currentTerm.name)} की खबरें`
+      : "ताज़ा खबरें";
+  const description = searchQuery
+    ? `“${searchQuery}” से जुड़ी प्रकाशित खबरें News Square पर खोजें।`
+    : currentTerm
+      ? `${displayTermName(currentTerm.name)} से जुड़ी ताज़ा खबरें और अपडेट News Square पर पढ़ें।`
+      : "News Square पर एटा, उत्तर प्रदेश और देश-दुनिया की ताज़ा हिंदी खबरें पढ़ें।";
   const [pathname, queryString = ""] = (
     currentTerm ? newsTermHref(currentTerm) : "/news"
   ).split("?", 2);
   const search = new URLSearchParams(queryString);
+  if (searchQuery) {
+    search.set("q", searchQuery);
+  }
   const pageNumber = Number.parseInt(params.page ?? "1", 10);
   if (Number.isFinite(pageNumber) && pageNumber > 1) {
     search.set("page", String(Math.min(1000, pageNumber)));
@@ -56,6 +70,7 @@ export async function generateMetadata({
     description,
     path: searchString ? `${pathname}?${searchString}` : pathname,
     noindex:
+      searchQuery.length > 0 ||
       (filter !== undefined && currentTerm === undefined) ||
       (currentTerm?.taxonomy === "post_tag" && currentTerm.count < 3),
   });
@@ -69,12 +84,13 @@ async function NewsIndexContent({
   await connection();
   const params = await searchParams;
   const filter = getFilterFromSearchParams(params.type, params.slug);
+  const searchQuery = getSearchQuery(params.q);
   const requestedPage = Number.parseInt(params.page ?? "1", 10);
   const page = Number.isFinite(requestedPage)
     ? Math.max(1, Math.min(1000, requestedPage))
     : 1;
   const [result, terms] = await Promise.all([
-    getNewsPage(page, filter),
+    getNewsPage(page, filter, searchQuery),
     getTaxonomyTerms(),
   ]);
   const latestPosts = result.posts;
@@ -82,13 +98,17 @@ async function NewsIndexContent({
     ? terms.find(
         (term) =>
           term.taxonomy === (filter.type === "tag" ? "post_tag" : "category") &&
-          term.slug === filter.slug,
+          newsTermMatchesSlug(term.slug, filter.slug),
       )
     : undefined;
-  const title = currentTerm
-    ? displayTermName(currentTerm.name)
-    : "सभी खबरें";
+  const title = searchQuery
+    ? `“${searchQuery}” के परिणाम`
+    : currentTerm
+      ? displayTermName(currentTerm.name)
+      : "सभी खबरें";
   const totalPages = Math.max(1, Math.ceil(result.total / result.pageSize));
+  const useFeaturedSearchLayout =
+    searchQuery.length > 0 && result.total <= 2;
   const categoryTerms = terms.filter((term) => term.taxonomy === "category");
   const tagTerms = terms.filter((term) => term.taxonomy === "post_tag").slice(0, 30);
 
@@ -98,20 +118,38 @@ async function NewsIndexContent({
       search.set("type", filter.type);
       search.set("slug", filter.slug);
     }
+    if (searchQuery) {
+      search.set("q", searchQuery);
+    }
     search.set("page", String(nextPage));
     return `/news?${search.toString()}`;
   }
 
   return (
     <div className="news-site">
-      <SiteHeader posts={latestPosts} terms={terms} />
+      <SiteHeader
+        posts={latestPosts}
+        terms={terms}
+        initialSearchQuery={searchQuery}
+      />
       <main className="page-width main-content">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">NEWS SQUARE • हिंदी</p>
+            <p className="eyebrow">
+              {searchQuery ? "खोज परिणाम" : "NEWS SQUARE • हिंदी"}
+            </p>
             <h1>{title}</h1>
           </div>
-          <span className="heading-note">{result.total} खबरें</span>
+          <div className="news-heading-actions">
+            <span className="heading-note">
+              {result.total.toLocaleString("hi-IN")} खबरें
+            </span>
+            {searchQuery && (
+              <Link className="news-clear-search" href="/news">
+                खोज हटाएँ
+              </Link>
+            )}
+          </div>
         </div>
 
         <section className="news-directory" aria-label="खबरों के विषय">
@@ -157,13 +195,30 @@ async function NewsIndexContent({
         </section>
 
         {result.posts.length > 0 ? (
-          <div className="news-grid">
+          <div
+            className={`news-grid${useFeaturedSearchLayout ? " news-search-featured-grid" : ""}`}
+          >
             {result.posts.map((post) => (
-              <NewsCard key={`${post.source}-${post.id}`} post={post} />
+              <NewsCard
+                key={`${post.source}-${post.id}`}
+                post={post}
+                horizontal={useFeaturedSearchLayout}
+              />
             ))}
           </div>
         ) : (
-          <p className="news-empty">इस विषय में अभी कोई प्रकाशित खबर नहीं है।</p>
+          <div className="news-empty-state">
+            <span aria-hidden="true">⌕</span>
+            <h2>कोई खबर नहीं मिली</h2>
+            <p>
+              {searchQuery
+                ? `“${searchQuery}” के लिए परिणाम नहीं मिले। वर्तनी जांचें या कम शब्दों से खोजें।`
+                : "इस विषय में अभी कोई प्रकाशित खबर नहीं है।"}
+            </p>
+            {searchQuery && (
+              <Link href="/news">सभी खबरें देखें</Link>
+            )}
+          </div>
         )}
 
         {totalPages > 1 && (

@@ -12,9 +12,14 @@ import { siteContact, siteSocialLinks } from "../lib/site-info";
 type SiteChromeProps = {
   posts: NewsPost[];
   terms: NewsTerm[];
+  initialSearchQuery?: string;
 };
 
-export function SiteHeader({ posts, terms }: SiteChromeProps) {
+export function SiteHeader({
+  posts,
+  terms,
+  initialSearchQuery = "",
+}: SiteChromeProps) {
   const categories = terms.filter((term) => term.taxonomy === "category");
   const searchItems = [
     ...posts.slice(0, 12).map((post) => ({
@@ -83,7 +88,11 @@ export function SiteHeader({ posts, terms }: SiteChromeProps) {
               <span className="brand-tagline">सच की खबर सबसे पहले</span>
             </span>
           </Link>
-          <NewsSearch items={searchItems} />
+          <NewsSearch
+            key={initialSearchQuery}
+            items={searchItems}
+            initialQuery={initialSearchQuery}
+          />
         </div>
         <nav className="category-nav" aria-label="समाचार श्रेणियां">
           <div className="page-width category-list">

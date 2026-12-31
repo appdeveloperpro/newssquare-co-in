@@ -259,9 +259,10 @@ function postFilterWhere(filter?: PostFilter) {
   if (!filter) {
     return {};
   }
+  const slug = { in: permalinkSlugCandidates(filter.slug) };
   return filter.type === "category"
-    ? { categories: { some: { slug: filter.slug } } }
-    : { tags: { some: { slug: filter.slug } } };
+    ? { categories: { some: { slug } } }
+    : { tags: { some: { slug } } };
 }
 
 export async function getTaxonomyTerms(): Promise<NewsTerm[]> {
@@ -307,10 +308,23 @@ export async function getTaxonomyTerms(): Promise<NewsTerm[]> {
 export async function getNewsPage(
   page: number,
   filter?: PostFilter,
+  searchQuery = "",
 ): Promise<{ posts: NewsPost[]; total: number; page: number; pageSize: number }> {
   const pageSize = 24;
   const safePage = Math.max(1, Math.floor(page));
-  const where = { status: "publish", ...postFilterWhere(filter) };
+  const query = searchQuery.trim().slice(0, 120);
+  const where = {
+    status: "publish",
+    ...postFilterWhere(filter),
+    ...(query
+      ? {
+          OR: [
+            { title: { contains: query } },
+            { excerpt: { contains: query } },
+          ],
+        }
+      : {}),
+  };
   const [rows, total] = await Promise.all([
     prisma.post.findMany({
       where,
@@ -477,9 +491,16 @@ export function newsPostHref(post: Pick<NewsPost, "urlSlug">): string {
 export function newsTermHref(term: Pick<NewsTerm, "taxonomy" | "slug">): string {
   const parameters = new URLSearchParams({
     type: term.taxonomy === "post_tag" ? "tag" : "category",
-    slug: term.slug,
+    slug: decodePermalinkSlug(term.slug),
   });
   return `/news?${parameters.toString()}`;
+}
+
+export function newsTermMatchesSlug(storedSlug: string, requestedSlug: string): boolean {
+  return (
+    decodePermalinkSlug(storedSlug).toLowerCase() ===
+    decodePermalinkSlug(requestedSlug).toLowerCase()
+  );
 }
 
 export function formatPublishedDate(value: string): string {

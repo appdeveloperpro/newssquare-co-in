@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { FocusEvent, FormEvent } from "react";
+import type { FocusEvent } from "react";
 
 export type SearchItem = {
   title: string;
@@ -11,10 +11,14 @@ export type SearchItem = {
 
 type NewsSearchProps = {
   items: SearchItem[];
+  initialQuery?: string;
 };
 
-export function NewsSearch({ items }: NewsSearchProps) {
-  const [query, setQuery] = useState("");
+export function NewsSearch({
+  items,
+  initialQuery = "",
+}: NewsSearchProps) {
+  const [query, setQuery] = useState(initialQuery);
   const [isFocused, setIsFocused] = useState(false);
   const normalizedQuery = query.trim().toLocaleLowerCase("hi");
   const results = normalizedQuery
@@ -26,14 +30,6 @@ export function NewsSearch({ items }: NewsSearchProps) {
         )
         .slice(0, 5)
     : [];
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (results[0]) {
-      window.location.href = results[0].href;
-      setIsFocused(false);
-    }
-  }
 
   function handleBlur(event: FocusEvent<HTMLDivElement>) {
     if (
@@ -48,13 +44,14 @@ export function NewsSearch({ items }: NewsSearchProps) {
 
   return (
     <div className="search-wrap" onBlur={handleBlur}>
-      <form className="search-form" role="search" onSubmit={handleSubmit}>
+      <form className="search-form" role="search" action="/news" method="get">
         <label className="visually-hidden" htmlFor="news-search">
           खबर खोजें
         </label>
         <input
           id="news-search"
           type="search"
+          name="q"
           autoComplete="off"
           placeholder="खबर खोजें..."
           value={query}
@@ -97,7 +94,9 @@ export function NewsSearch({ items }: NewsSearchProps) {
               ))}
             </ul>
           ) : (
-            <p className="search-empty">इस खोज से जुड़ी कोई खबर नहीं मिली।</p>
+            <p className="search-empty">
+              सुझाव नहीं मिले। पूरी खबरों में खोजने के लिए Enter दबाएँ।
+            </p>
           )}
         </div>
       )}
