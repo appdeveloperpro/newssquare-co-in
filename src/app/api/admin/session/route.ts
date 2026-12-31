@@ -13,13 +13,14 @@ import {
   recordDashboardLogin,
   recordFailedDashboardLogin,
 } from "../../../lib/admin-users-data";
+import { hasValidRequestOrigin } from "../../../lib/request-origin";
 
 export async function POST(request: NextRequest) {
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > 16_384) {
     return NextResponse.json({ error: "Request is too large." }, { status: 413 });
   }
-  if (request.headers.get("origin") !== new URL(request.url).origin) {
+  if (!hasValidRequestOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
   const formData = await request.formData();

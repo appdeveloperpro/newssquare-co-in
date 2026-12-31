@@ -32,7 +32,10 @@ does not query WordPress tables at runtime.
 
 Create a new empty MySQL database and user in Hostinger, then set
 `DATABASE_URL`, `DASHBOARD_PASSWORD`, and `DASHBOARD_SESSION_SECRET` in the
-deployment environment. The build command generates Prisma Client and applies
+deployment environment. Set `APP_ORIGIN` to the app's public origin (for
+example, `https://your-hostinger-preview.hostingersite.com`) so same-origin
+checks continue to work behind Hostinger's reverse proxy. Update it if the
+public app domain changes. The build command generates Prisma Client and applies
 checked-in Prisma migrations before building Next.js, so `DATABASE_URL` must
 reach the Hostinger database during builds. Do not set `LEGACY_DATABASE_URL`
 on the live site unless you are intentionally performing the one-time import.

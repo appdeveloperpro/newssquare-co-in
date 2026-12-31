@@ -4,6 +4,7 @@ import {
   markAdminNotificationRead,
 } from "../../../lib/admin-events";
 import { getCurrentDashboardUser } from "../../../lib/admin-auth";
+import { hasValidRequestOrigin } from "../../../lib/request-origin";
 
 export async function GET() {
   const user = await getCurrentDashboardUser();
@@ -17,7 +18,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get("origin") !== new URL(request.url).origin) {
+  if (!hasValidRequestOrigin(request)) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
   const user = await getCurrentDashboardUser();
