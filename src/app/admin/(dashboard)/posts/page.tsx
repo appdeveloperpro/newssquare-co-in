@@ -56,7 +56,7 @@ export default async function AdminPostsPage({
         <div>
           <p className="admin-eyebrow">NEWSROOM LIBRARY</p>
           <h1>Articles</h1>
-          <p>Search, review and manage stories from your WordPress content.</p>
+          <p>Search, review, and manage your news articles.</p>
         </div>
         <Link className="admin-primary-button" href="/admin/posts/new">
           <span aria-hidden="true">＋</span> Create article

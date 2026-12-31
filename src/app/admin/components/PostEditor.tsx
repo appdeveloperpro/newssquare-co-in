@@ -98,8 +98,8 @@ export function PostEditor({ post }: { post: AdminPostEditorData }) {
               </select>
             </div>
             <div className="admin-editor-source">
-              <span>Content source</span>
-              <strong>{post.source.toUpperCase()} WordPress</strong>
+              <span>Imported collection</span>
+              <strong>{post.source.toUpperCase()}</strong>
             </div>
             {state.error && (
               <p className="admin-form-error" role="alert">

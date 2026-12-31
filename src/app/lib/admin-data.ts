@@ -1,11 +1,9 @@
 import "server-only";
 
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import type { Prisma } from "@prisma/client";
 import type { NewsSource, NewsTaxonomy } from "./news";
-import { pool } from "./db";
+import { prisma } from "./db";
 import { recordAdminEventOnConnection } from "./admin-events";
-
-export { pool };
 
 export type AdminPost = {
   id: number;
@@ -37,127 +35,45 @@ export type AdminPostEditorData = {
   assignedTags: string[];
 };
 
-type EditableTaxonomy = Extract<NewsTaxonomy, "category" | "post_tag">;
-
-type PostRow = RowDataPacket & AdminPost;
-type EditorRow = RowDataPacket & {
-  id: number;
-  title: string;
-  slug: string;
-  content: string;
-  excerpt: string;
-  status: string;
-};
-type TermRow = RowDataPacket & AdminTerm;
-type AssignedTagRow = RowDataPacket & { name: string };
-type CountRow = RowDataPacket & { total: number };
-
-const sources: NewsSource[] = ["wp", "wpos"];
-
-function formatMysqlDate(date: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  const part = (type: string) => parts.find((value) => value.type === type)?.value;
-  const year = part("year");
-  const month = part("month");
-  const day = part("day");
-  const hour = part("hour");
-  const minute = part("minute");
-  const second = part("second");
-  if (!year || !month || !day || !hour || !minute || !second) {
-    throw new Error("The post date could not be formatted for the database.");
-  }
-  return `${year}-${month}-${day} ${hour}:${minute}:${second}`;
-}
-
 function assertSource(source: string): asserts source is NewsSource {
   if (source !== "wp" && source !== "wpos") {
-    throw new Error("Unsupported WordPress content source.");
+    throw new Error("Unsupported content source.");
   }
 }
 
-async function findOrCreateTerm(
-  connection: PoolConnection,
-  source: NewsSource,
-  name: string,
-  taxonomy: EditableTaxonomy,
-): Promise<number | null> {
-  const slug = name
+function newsSource(value: string): NewsSource {
+  assertSource(value);
+  return value;
+}
+
+function createSlug(value: string): string {
+  return value
     .normalize("NFKC")
     .toLocaleLowerCase("hi")
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 180);
-  if (!slug) {
-    return null;
-  }
-  const [termRows] = await connection.execute<RowDataPacket[]>(
-    `SELECT taxonomy.term_taxonomy_id
-     FROM ${source}_terms term
-     JOIN ${source}_term_taxonomy taxonomy ON taxonomy.term_id = term.term_id
-     WHERE term.slug = ? AND taxonomy.taxonomy = ?
-     LIMIT 1`,
-    [slug, taxonomy],
-  );
-  if (termRows[0]) {
-    return Number(termRows[0].term_taxonomy_id);
-  }
+}
 
-  const [insertedTerm] = await connection.execute(
-    `INSERT INTO ${source}_terms (name, slug, term_group) VALUES (?, ?, 0)`,
-    [name.slice(0, 200), slug],
+async function findPost(
+  client: Pick<Prisma.TransactionClient, "post">,
+  source: NewsSource,
+  id: number,
+) {
+  return (
+    (await client.post.findFirst({ where: { id, source } })) ??
+    (await client.post.findFirst({ where: { legacyId: id, source } }))
   );
-  if (!("insertId" in insertedTerm)) {
-    throw new Error(`The ${taxonomy === "category" ? "category" : "tag"} could not be created.`);
-  }
-  const [insertedTaxonomy] = await connection.execute(
-    `INSERT INTO ${source}_term_taxonomy
-     (term_id, taxonomy, description, parent, count) VALUES (?, ?, '', 0, 0)`,
-    [Number(insertedTerm.insertId), taxonomy],
-  );
-  if (!("insertId" in insertedTaxonomy)) {
-    throw new Error(`The ${taxonomy === "category" ? "category" : "tag"} taxonomy could not be created.`);
-  }
-  return Number(insertedTaxonomy.insertId);
 }
 
 export async function getDashboardStats() {
-  const [rows] = await pool.query<RowDataPacket[]>(`
-    SELECT 'published' AS metric, SUM(total) AS total FROM (
-      SELECT COUNT(*) AS total FROM wp_posts WHERE post_type = 'post' AND post_status = 'publish'
-      UNION ALL
-      SELECT COUNT(*) AS total FROM wpos_posts WHERE post_type = 'post' AND post_status = 'publish'
-    ) published_posts
-    UNION ALL
-    SELECT 'drafts' AS metric, SUM(total) AS total FROM (
-      SELECT COUNT(*) AS total FROM wp_posts WHERE post_type = 'post' AND post_status = 'draft'
-      UNION ALL
-      SELECT COUNT(*) AS total FROM wpos_posts WHERE post_type = 'post' AND post_status = 'draft'
-    ) draft_posts
-    UNION ALL
-    SELECT 'categories' AS metric, COUNT(*) AS total FROM (
-      SELECT term_id FROM wp_term_taxonomy WHERE taxonomy = 'category'
-      UNION ALL
-      SELECT term_id FROM wpos_term_taxonomy WHERE taxonomy = 'category'
-    ) categories
-    UNION ALL
-    SELECT 'tags' AS metric, COUNT(*) AS total FROM (
-      SELECT term_id FROM wp_term_taxonomy WHERE taxonomy = 'post_tag'
-      UNION ALL
-      SELECT term_id FROM wpos_term_taxonomy WHERE taxonomy = 'post_tag'
-    ) tags
-  `);
-  return Object.fromEntries(
-    rows.map((row) => [String(row.metric), Number(row.total)]),
-  ) as Record<"published" | "drafts" | "categories" | "tags", number>;
+  const [published, drafts, categories, tags] = await Promise.all([
+    prisma.post.count({ where: { status: "publish" } }),
+    prisma.post.count({ where: { status: "draft" } }),
+    prisma.category.count(),
+    prisma.tag.count(),
+  ]);
+  return { published, drafts, categories, tags };
 }
 
 export async function getAdminPosts(options: {
@@ -170,62 +86,38 @@ export async function getAdminPosts(options: {
   const status = options.status ?? "all";
   const pageSize = Math.min(50, Math.max(10, options.pageSize ?? 20));
   const page = Math.max(1, options.page ?? 1);
-  const statusClause =
-    status === "all" ? "" : "AND post.post_status = ?";
-  const searchClause = search
-    ? "AND (post.post_title LIKE ? OR post.post_name LIKE ?)"
-    : "";
-  const values = sources.flatMap(() => [
-    ...(status === "all" ? [] : [status]),
-    ...(search ? [`%${search}%`, `%${search}%`] : []),
-  ]);
-  const union = sources
-    .map(
-      (source) => `
-        SELECT post.ID AS id, '${source}' AS source, post.post_title AS title,
-          post.post_name AS slug, post.post_status AS status,
-          DATE_FORMAT(
-            CASE
-              WHEN post.post_date_gmt = '0000-00-00 00:00:00'
-                THEN DATE_SUB(post.post_date, INTERVAL 330 MINUTE)
-              ELSE post.post_date_gmt
-            END,
-            '%Y-%m-%dT%H:%i:%sZ'
-          ) AS publishedAt,
-          COALESCE((
-            SELECT GROUP_CONCAT(term.name ORDER BY term.name SEPARATOR ', ')
-            FROM ${source}_term_relationships relationship
-            JOIN ${source}_term_taxonomy taxonomy
-              ON taxonomy.term_taxonomy_id = relationship.term_taxonomy_id
-            JOIN ${source}_terms term ON term.term_id = taxonomy.term_id
-            WHERE relationship.object_id = post.ID AND taxonomy.taxonomy = 'category'
-          ), '') AS categories
-        FROM ${source}_posts post
-        WHERE post.post_type = 'post'
-          AND post.post_status <> 'auto-draft'
-          ${statusClause}
-          ${searchClause}
-      `,
-    )
-    .join(" UNION ALL ");
-  const [postRows, countRows] = await Promise.all([
-    pool.query<PostRow[]>(
-      `SELECT * FROM (${union}) combined
-       ORDER BY publishedAt DESC LIMIT ? OFFSET ?`,
-      [...values, pageSize, (page - 1) * pageSize],
-    ),
-    pool.query<CountRow[]>(
-      `SELECT COUNT(*) AS total FROM (${union}) combined`,
-      values,
-    ),
+  const where: Prisma.PostWhereInput = {
+    status: status === "all" ? { not: "auto-draft" } : status,
+    ...(search
+      ? {
+          OR: [
+            { title: { contains: search } },
+            { slug: { contains: search } },
+          ],
+        }
+      : {}),
+  };
+  const [rows, total] = await Promise.all([
+    prisma.post.findMany({
+      where,
+      orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: { categories: { select: { name: true } } },
+    }),
+    prisma.post.count({ where }),
   ]);
   return {
-    posts: postRows[0].map((post) => ({
-      ...post,
-      id: Number(post.id),
-      publishedAt: String(post.publishedAt),
+    posts: rows.map((post) => ({
+      id: post.id,
+      source: newsSource(post.source),
+      title: post.title,
+      slug: post.slug,
+      status: post.status,
+      publishedAt: post.publishedAt.toISOString(),
+      categories: post.categories.map((category) => category.name).join(", "),
     })),
-    total: Number(countRows[0][0].total),
+    total,
   };
 }
 
@@ -234,17 +126,22 @@ export async function getAdminPostEditor(
   id?: number,
 ): Promise<AdminPostEditorData> {
   assertSource(source);
-  const [termRows] = await pool.query<TermRow[]>(
-    `SELECT term.term_id AS id, term.name, term.slug, taxonomy.taxonomy
-     FROM ${source}_terms term
-     JOIN ${source}_term_taxonomy taxonomy ON taxonomy.term_id = term.term_id
-     WHERE taxonomy.taxonomy IN ('category', 'post_tag')
-     ORDER BY taxonomy.taxonomy, term.name`,
-  );
-  const terms = termRows.map((term) => ({
-    ...term,
-    id: Number(term.id),
-  }));
+  const [categories, tags] = await Promise.all([
+    prisma.category.findMany({
+      where: { source },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, slug: true },
+    }),
+    prisma.tag.findMany({
+      where: { source },
+      orderBy: { name: "asc" },
+      select: { id: true, name: true, slug: true },
+    }),
+  ]);
+  const terms: AdminTerm[] = [
+    ...categories.map((term) => ({ ...term, taxonomy: "category" as const })),
+    ...tags.map((term) => ({ ...term, taxonomy: "post_tag" as const })),
+  ];
   const empty: AdminPostEditorData = {
     id: null,
     source,
@@ -261,42 +158,23 @@ export async function getAdminPostEditor(
     return empty;
   }
 
-  const [postRows] = await pool.query<EditorRow[]>(
-    `SELECT ID AS id, post_title AS title, post_name AS slug,
-       post_content AS content, post_excerpt AS excerpt, post_status AS status
-     FROM ${source}_posts
-     WHERE ID = ? AND post_type = 'post' AND post_status <> 'trash'
-     LIMIT 1`,
-    [id],
-  );
-  const post = postRows[0];
-  if (!post) {
+  const post = await findPost(prisma, source, id);
+  if (!post || post.status === "trash") {
     throw new Error("This post could not be found or has been moved to trash.");
   }
-  const [assignedRows] = await pool.query<RowDataPacket[]>(
-    `SELECT term.term_id AS id, taxonomy.taxonomy
-     FROM ${source}_term_relationships relationship
-     JOIN ${source}_term_taxonomy taxonomy
-       ON taxonomy.term_taxonomy_id = relationship.term_taxonomy_id
-     JOIN ${source}_terms term ON term.term_id = taxonomy.term_id
-     WHERE relationship.object_id = ?
-       AND taxonomy.taxonomy IN ('category', 'post_tag')`,
-    [id],
-  );
-  const [tagRows] = await pool.query<AssignedTagRow[]>(
-    `SELECT term.name
-     FROM ${source}_term_relationships relationship
-     JOIN ${source}_term_taxonomy taxonomy
-       ON taxonomy.term_taxonomy_id = relationship.term_taxonomy_id
-     JOIN ${source}_terms term ON term.term_id = taxonomy.term_id
-     WHERE relationship.object_id = ? AND taxonomy.taxonomy = 'post_tag'
-     ORDER BY term.name`,
-    [id],
-  );
-
+  const [assignedCategories, assignedTags] = await Promise.all([
+    prisma.post.findUnique({
+      where: { id: post.id },
+      select: { categories: { select: { id: true } } },
+    }),
+    prisma.post.findUnique({
+      where: { id: post.id },
+      select: { tags: { select: { name: true } } },
+    }),
+  ]);
   return {
     ...empty,
-    id: Number(post.id),
+    id: post.id,
     title: post.title,
     slug: post.slug,
     content: post.content,
@@ -307,11 +185,42 @@ export async function getAdminPostEditor(
       post.status === "private"
         ? post.status
         : "draft",
-    assignedCategoryIds: assignedRows
-      .filter((term) => term.taxonomy === "category")
-      .map((term) => Number(term.id)),
-    assignedTags: tagRows.map((term) => term.name),
+    assignedCategoryIds:
+      assignedCategories?.categories.map((category) => category.id) ?? [],
+    assignedTags: assignedTags?.tags.map((tag) => tag.name) ?? [],
   };
+}
+
+async function findOrCreateCategory(
+  client: Pick<Prisma.TransactionClient, "category">,
+  source: NewsSource,
+  name: string,
+) {
+  const slug = createSlug(name);
+  if (!slug) {
+    return null;
+  }
+  return client.category.upsert({
+    where: { source_slug: { source, slug } },
+    create: { source, name: name.slice(0, 200), slug },
+    update: { name: name.slice(0, 200) },
+  });
+}
+
+async function findOrCreateTag(
+  client: Pick<Prisma.TransactionClient, "tag">,
+  source: NewsSource,
+  name: string,
+) {
+  const slug = createSlug(name);
+  if (!slug) {
+    return null;
+  }
+  return client.tag.upsert({
+    where: { source_slug: { source, slug } },
+    create: { source, name: name.slice(0, 200), slug },
+    update: { name: name.slice(0, 200) },
+  });
 }
 
 export async function updateAdminPost(
@@ -330,180 +239,77 @@ export async function updateAdminPost(
   },
 ): Promise<number> {
   assertSource(source);
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    let postId = id;
-    const now = new Date();
-    const mysqlLocalDate = formatMysqlDate(now, "Asia/Kolkata");
-    const mysqlGmtDate = formatMysqlDate(now, "UTC");
-    if (postId) {
-      const [existingPost] = await connection.execute<RowDataPacket[]>(
-        `SELECT ID FROM ${source}_posts
-         WHERE ID = ? AND post_type = 'post' AND post_status <> 'trash'
-         LIMIT 1`,
-        [postId],
-      );
-      if (!existingPost[0]) {
-        throw new Error("The post was not found or is in trash.");
-      }
-      await connection.execute(
-        `UPDATE ${source}_posts
-         SET post_title = ?, post_name = ?, post_content = ?, post_excerpt = ?,
-             post_status = ?, post_modified = ?, post_modified_gmt = ?
-         WHERE ID = ? AND post_type = 'post' AND post_status <> 'trash'`,
-        [
-          input.title,
-          input.slug,
-          input.content,
-          input.excerpt,
-          input.status,
-          mysqlLocalDate,
-          mysqlGmtDate,
-          postId,
-        ],
-      );
-    } else {
-      const [result] = await connection.execute(
-        `INSERT INTO ${source}_posts
-         (post_author, post_date, post_date_gmt, post_content, post_title,
-          post_excerpt, post_status, comment_status, ping_status, post_name,
-          post_modified, post_modified_gmt, post_type)
-         VALUES (0, ?, ?, ?, ?, ?, ?, 'closed', 'closed', ?, ?, ?, 'post')`,
-        [
-          mysqlLocalDate,
-          mysqlGmtDate,
-          input.content,
-          input.title,
-          input.excerpt,
-          input.status,
-          input.slug,
-          mysqlLocalDate,
-          mysqlGmtDate,
-        ],
-      );
-      if (!("insertId" in result)) {
-        throw new Error("The new post could not be created.");
-      }
-      postId = Number(result.insertId);
-    }
-
-    const [existingTerms] = await connection.execute<RowDataPacket[]>(
-      `SELECT taxonomy.term_taxonomy_id
-       FROM ${source}_term_relationships relationship
-       JOIN ${source}_term_taxonomy taxonomy
-         ON taxonomy.term_taxonomy_id = relationship.term_taxonomy_id
-       WHERE relationship.object_id = ?
-         AND taxonomy.taxonomy IN ('category', 'post_tag')`,
-      [postId],
-    );
-    if (existingTerms.length > 0) {
-      const placeholders = existingTerms.map(() => "?").join(", ");
-      await connection.execute(
-        `DELETE FROM ${source}_term_relationships
-         WHERE object_id = ? AND term_taxonomy_id IN (${placeholders})`,
-        [postId, ...existingTerms.map((term) => Number(term.term_taxonomy_id))],
-      );
+  return prisma.$transaction(async (tx) => {
+    const existing = id ? await findPost(tx, source, id) : null;
+    if (id && (!existing || existing.status === "trash")) {
+      throw new Error("The post was not found or is in trash.");
     }
 
     const selectedCategoryIds = [...new Set(input.categoryIds)];
-    for (const termId of selectedCategoryIds) {
-      const [categoryRows] = await connection.execute<RowDataPacket[]>(
-        `SELECT term_taxonomy_id FROM ${source}_term_taxonomy
-         WHERE term_id = ? AND taxonomy = 'category' LIMIT 1`,
-        [termId],
-      );
-      if (categoryRows[0]) {
-        await connection.execute(
-          `INSERT INTO ${source}_term_relationships
-           (object_id, term_taxonomy_id, term_order) VALUES (?, ?, 0)`,
-          [postId, Number(categoryRows[0].term_taxonomy_id)],
-        );
-      }
-    }
-
-    const newCategories = [
-      ...new Set(
-        input.categoryNames.map((name) => name.trim()).filter(Boolean),
-      ),
+    const selectedCategories = selectedCategoryIds.length
+      ? await tx.category.findMany({
+          where: { id: { in: selectedCategoryIds }, source },
+          select: { id: true },
+        })
+      : [];
+    const newCategoryNames = [
+      ...new Set(input.categoryNames.map((name) => name.trim()).filter(Boolean)),
     ].slice(0, 25);
-    for (const name of newCategories) {
-      const termTaxonomyId = await findOrCreateTerm(
-        connection,
-        source,
-        name,
-        "category",
-      );
-      if (termTaxonomyId !== null) {
-        await connection.execute(
-          `INSERT INTO ${source}_term_relationships
-           (object_id, term_taxonomy_id, term_order) VALUES (?, ?, 0)`,
-          [postId, termTaxonomyId],
-        );
+    for (const name of newCategoryNames) {
+      const category = await findOrCreateCategory(tx, source, name);
+      if (category) {
+        selectedCategories.push({ id: category.id });
       }
     }
-
-    const selectedTags = [
+    const selectedTagNames = [
       ...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean)),
     ].slice(0, 25);
-    for (const name of selectedTags) {
-      const termTaxonomyId = await findOrCreateTerm(
-        connection,
-        source,
-        name,
-        "post_tag",
-      );
-      if (termTaxonomyId !== null) {
-        await connection.execute(
-          `INSERT INTO ${source}_term_relationships
-           (object_id, term_taxonomy_id, term_order) VALUES (?, ?, 0)`,
-          [postId, termTaxonomyId],
-        );
+    const selectedTags: { id: number }[] = [];
+    for (const name of selectedTagNames) {
+      const tag = await findOrCreateTag(tx, source, name);
+      if (tag) {
+        selectedTags.push({ id: tag.id });
       }
     }
+    const categories = [...new Map(selectedCategories.map((term) => [term.id, term])).values()];
+    const tags = [...new Map(selectedTags.map((term) => [term.id, term])).values()];
+    const postData = {
+      title: input.title,
+      slug: input.slug,
+      content: input.content,
+      excerpt: input.excerpt || input.content.slice(0, 2400),
+      status: input.status,
+    };
+    const post = existing
+      ? await tx.post.update({
+          where: { id: existing.id },
+          data: {
+            ...postData,
+            categories: { set: categories },
+            tags: { set: tags },
+          },
+        })
+      : await tx.post.create({
+          data: {
+            ...postData,
+            source,
+            publishedAt: new Date(),
+            categories: { connect: categories },
+            tags: { connect: tags },
+          },
+        });
 
-    const affectedTaxonomyIds = new Set(
-      existingTerms.map((term) => Number(term.term_taxonomy_id)),
-    );
-    const [currentTerms] = await connection.execute<RowDataPacket[]>(
-      `SELECT relationship.term_taxonomy_id
-       FROM ${source}_term_relationships relationship
-       WHERE relationship.object_id = ?`,
-      [postId],
-    );
-    for (const term of currentTerms) {
-      affectedTaxonomyIds.add(Number(term.term_taxonomy_id));
-    }
-    for (const termTaxonomyId of affectedTaxonomyIds) {
-      await connection.execute(
-        `UPDATE ${source}_term_taxonomy taxonomy
-         SET taxonomy.count = (
-           SELECT COUNT(*) FROM ${source}_term_relationships relationship
-           JOIN ${source}_posts post ON post.ID = relationship.object_id
-           WHERE relationship.term_taxonomy_id = taxonomy.term_taxonomy_id
-             AND post.post_type = 'post' AND post.post_status = 'publish'
-         )
-         WHERE taxonomy.term_taxonomy_id = ?`,
-        [termTaxonomyId],
-      );
-    }
-    await recordAdminEventOnConnection(connection, {
+    await recordAdminEventOnConnection(tx, {
       actorId,
       action: id ? "content.updated" : "content.created",
       entityType: "content",
-      entityId: postId,
+      entityId: post.id,
       summary: `${id ? "Updated" : "Created"} “${input.title}”.`,
       details: { source, status: input.status },
-      href: `/admin/posts/${source}/${postId}`,
+      href: `/admin/posts/${source}/${post.id}`,
     });
-    await connection.commit();
-    return postId;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+    return post.id;
+  });
 }
 
 export async function moveAdminPostToTrash(
@@ -512,55 +318,22 @@ export async function moveAdminPostToTrash(
   id: number,
 ): Promise<void> {
   assertSource(source);
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [terms] = await connection.execute<RowDataPacket[]>(
-      `SELECT taxonomy.term_taxonomy_id
-       FROM ${source}_term_relationships relationship
-       JOIN ${source}_term_taxonomy taxonomy
-         ON taxonomy.term_taxonomy_id = relationship.term_taxonomy_id
-       WHERE relationship.object_id = ?
-         AND taxonomy.taxonomy IN ('category', 'post_tag')`,
-      [id],
-    );
-    const [result] = await connection.execute(
-      `UPDATE ${source}_posts SET post_status = 'trash'
-       WHERE ID = ? AND post_type = 'post' AND post_status <> 'trash'`,
-      [id],
-    );
-    if (!("affectedRows" in result) || result.affectedRows !== 1) {
+  await prisma.$transaction(async (tx) => {
+    const post = await findPost(tx, source, id);
+    if (!post || post.status === "trash") {
       throw new Error("The post could not be moved to trash.");
     }
-    for (const term of terms) {
-      await connection.execute(
-        `UPDATE ${source}_term_taxonomy taxonomy
-         SET taxonomy.count = (
-           SELECT COUNT(*) FROM ${source}_term_relationships relationship
-           JOIN ${source}_posts post ON post.ID = relationship.object_id
-           WHERE relationship.term_taxonomy_id = taxonomy.term_taxonomy_id
-             AND post.post_type = 'post' AND post.post_status = 'publish'
-         )
-         WHERE taxonomy.term_taxonomy_id = ?`,
-        [Number(term.term_taxonomy_id)],
-      );
-    }
-    await recordAdminEventOnConnection(connection, {
+    await tx.post.update({ where: { id: post.id }, data: { status: "trash" } });
+    await recordAdminEventOnConnection(tx, {
       actorId,
       action: "content.trashed",
       entityType: "content",
-      entityId: id,
+      entityId: post.id,
       summary: "Moved an article to trash.",
       details: { source },
       href: "/admin/posts?status=trash",
     });
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  });
 }
 
 export async function restoreAdminPostFromTrash(
@@ -569,32 +342,23 @@ export async function restoreAdminPostFromTrash(
   id: number,
 ): Promise<void> {
   assertSource(source);
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [result] = await connection.execute(
-      `UPDATE ${source}_posts
-       SET post_status = 'draft', post_modified = NOW(), post_modified_gmt = UTC_TIMESTAMP()
-       WHERE ID = ? AND post_type = 'post' AND post_status = 'trash'`,
-      [id],
-    );
-    if (!("affectedRows" in result) || result.affectedRows !== 1) {
+  await prisma.$transaction(async (tx) => {
+    const post = await findPost(tx, source, id);
+    if (!post || post.status !== "trash") {
       throw new Error("The trashed post could not be restored.");
     }
-    await recordAdminEventOnConnection(connection, {
+    await tx.post.update({
+      where: { id: post.id },
+      data: { status: "draft" },
+    });
+    await recordAdminEventOnConnection(tx, {
       actorId,
       action: "content.restored",
       entityType: "content",
-      entityId: id,
+      entityId: post.id,
       summary: "Restored an article as a draft.",
       details: { source },
-      href: `/admin/posts/${source}/${id}`,
+      href: `/admin/posts/${source}/${post.id}`,
     });
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  });
 }

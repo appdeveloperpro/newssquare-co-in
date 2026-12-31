@@ -132,8 +132,8 @@ export default async function DashboardHome() {
         <div>
           <strong>Your content, all in one place</strong>
           <p>
-            Your dashboard reads from the local XAMPP database and works across
-            both imported WordPress content sources.
+            News, categories, and tags are managed in this app’s own database.
+            The original content collections remain available for organization.
           </p>
         </div>
         <Link href="/admin/posts">Explore content <span aria-hidden="true">→</span></Link>

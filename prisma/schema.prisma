@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model Post {
+  id          Int        @id @default(autoincrement())
+  source      String     @default("wp") @db.VarChar(8)
+  legacyId    Int?
+  slug        String     @db.VarChar(200)
+  title       String     @db.VarChar(500)
+  content     String     @db.LongText
+  excerpt     String     @db.Text
+  status      String     @default("draft") @db.VarChar(20)
+  publishedAt DateTime   @default(now()) @db.DateTime(3)
+  imageUrl    String?    @db.Text
+  createdAt   DateTime   @default(now()) @db.DateTime(3)
+  updatedAt   DateTime   @updatedAt @db.DateTime(3)
+  categories  Category[]
+  tags        Tag[]
+
+  @@unique([source, legacyId])
+  @@index([status, publishedAt])
+  @@index([source, status, publishedAt])
+  @@index([title])
+}
+
+model Category {
+  id     Int    @id @default(autoincrement())
+  source String @default("wp") @db.VarChar(8)
+  name   String @db.VarChar(200)
+  slug   String @db.VarChar(191)
+  posts  Post[]
+
+  @@unique([source, slug])
+  @@index([name])
+}
+
+model Tag {
+  id     Int    @id @default(autoincrement())
+  source String @default("wp") @db.VarChar(8)
+  name   String @db.VarChar(200)
+  slug   String @db.VarChar(191)
+  posts  Post[]
+
+  @@unique([source, slug])
+  @@index([name])
+}
+
+model BannerSlide {
+  id       Int    @id @default(autoincrement())
+  title    String @db.VarChar(500)
+  imageUrl String @db.Text
+  position Int    @unique
+}
+
+model DashboardAccount {
+  id                Int                     @id @default(autoincrement())
+  email             String                  @unique @db.VarChar(190)
+  displayName       String                  @db.VarChar(120)
+  passwordHash      String                  @db.VarChar(255)
+  role              String                  @default("admin") @db.VarChar(20)
+  status            String                  @default("active") @db.VarChar(20)
+  sessionVersion    Int                     @default(1) @db.UnsignedInt
+  bootstrapKey      Int?                    @unique
+  createdAt         DateTime                @default(now()) @db.DateTime(3)
+  updatedAt         DateTime                @updatedAt @db.DateTime(3)
+  lastLoginAt       DateTime?               @db.DateTime(3)
+  passwordChangedAt DateTime                @default(now()) @db.DateTime(3)
+  activities        DashboardActivity[]
+  notifications     DashboardNotification[] @relation("NotificationRecipient")
+  sentNotifications DashboardNotification[] @relation("NotificationActor")
+}
+
+model DashboardActivity {
+  id         Int               @id @default(autoincrement())
+  actorId    Int?
+  action     String            @db.VarChar(64)
+  entityType String            @db.VarChar(48)
+  entityId   String?           @db.VarChar(96)
+  summary    String            @db.VarChar(255)
+  details    String?           @db.Text
+  createdAt  DateTime          @default(now()) @db.DateTime(3)
+  actor      DashboardAccount? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+}
+
+model DashboardNotification {
+  id              Int               @id @default(autoincrement())
+  recipientUserId Int
+  actorUserId     Int?
+  eventType       String            @db.VarChar(64)
+  title           String            @db.VarChar(120)
+  message         String            @db.VarChar(255)
+  href            String            @default("/admin/activity") @db.VarChar(512)
+  createdAt       DateTime          @default(now()) @db.DateTime(3)
+  readAt          DateTime?         @db.DateTime(3)
+  recipient       DashboardAccount  @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+  actor           DashboardAccount? @relation("NotificationActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([recipientUserId, readAt, createdAt])
+  @@index([createdAt])
+}

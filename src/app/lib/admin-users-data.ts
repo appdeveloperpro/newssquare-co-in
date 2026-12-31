@@ -1,8 +1,8 @@
 import "server-only";
 
-import type { RowDataPacket } from "mysql2/promise";
-import { pool } from "./db";
-import { recordAdminEventOnConnection } from "./admin-events";
+import { Prisma } from "@prisma/client";
+import { prisma } from "./db";
+import { recordAdminEvent, recordAdminEventOnConnection } from "./admin-events";
 
 export type DashboardRole = "super_admin" | "admin";
 export type DashboardAccountStatus = "active" | "disabled";
@@ -22,90 +22,84 @@ export type DashboardAccount = DashboardUser & {
   sessionVersion: number;
 };
 
-type AccountRow = RowDataPacket & {
+function accountToDashboardAccount(account: {
   id: number;
   email: string;
   displayName: string;
-  role: DashboardRole;
-  status: DashboardAccountStatus;
+  role: string;
+  status: string;
   passwordHash: string;
   sessionVersion: number;
-  createdAt: string;
-  lastLoginAt: string | null;
-};
-
-const publicAccountColumns = `
-  id, email, display_name AS displayName, role, status,
-  created_at AS createdAt, last_login_at AS lastLoginAt
-`;
+  createdAt: Date;
+  lastLoginAt: Date | null;
+}): DashboardAccount {
+  if (
+    (account.role !== "admin" && account.role !== "super_admin") ||
+    (account.status !== "active" && account.status !== "disabled")
+  ) {
+    throw new Error("The dashboard account has an unsupported role or status.");
+  }
+  return {
+    id: account.id,
+    email: account.email,
+    displayName: account.displayName,
+    role: account.role,
+    status: account.status,
+    passwordHash: account.passwordHash,
+    sessionVersion: account.sessionVersion,
+    createdAt: account.createdAt.toISOString(),
+    lastLoginAt: account.lastLoginAt?.toISOString() ?? null,
+  };
+}
 
 export async function getDashboardAccountCount(): Promise<number> {
-  const [rows] = await pool.query<RowDataPacket[]>(
-    "SELECT COUNT(*) AS total FROM ns_admin_accounts",
-  );
-  return Number(rows[0].total);
+  return prisma.dashboardAccount.count();
 }
 
 export async function findDashboardAccountByEmail(
   email: string,
 ): Promise<DashboardAccount | null> {
-  const [rows] = await pool.execute<AccountRow[]>(
-    `SELECT ${publicAccountColumns}, password_hash AS passwordHash,
-       session_version AS sessionVersion
-     FROM ns_admin_accounts WHERE email = ? LIMIT 1`,
-    [email.trim().toLocaleLowerCase("en-US")],
-  );
-  const account = rows[0];
-  return account
-    ? {
-        ...account,
-        id: Number(account.id),
-        sessionVersion: Number(account.sessionVersion),
-      }
-    : null;
+  const account = await prisma.dashboardAccount.findUnique({
+    where: { email: email.trim().toLocaleLowerCase("en-US") },
+  });
+  return account ? accountToDashboardAccount(account) : null;
 }
 
 export async function getActiveDashboardAccount(
   id: number,
 ): Promise<DashboardAccount | null> {
-  const [rows] = await pool.execute<AccountRow[]>(
-    `SELECT ${publicAccountColumns}, password_hash AS passwordHash,
-       session_version AS sessionVersion
-     FROM ns_admin_accounts WHERE id = ? AND status = 'active' LIMIT 1`,
-    [id],
-  );
-  const account = rows[0];
-  return account
-    ? {
-        ...account,
-        id: Number(account.id),
-        sessionVersion: Number(account.sessionVersion),
-      }
-    : null;
+  const account = await prisma.dashboardAccount.findFirst({
+    where: { id, status: "active" },
+  });
+  return account ? accountToDashboardAccount(account) : null;
 }
 
-export async function getDashboardUsers(
-  search = "",
-): Promise<DashboardUser[]> {
+export async function getDashboardUsers(search = ""): Promise<DashboardUser[]> {
   const safeSearch = search.trim().slice(0, 100);
-  const where = safeSearch ? "WHERE display_name LIKE ? OR email LIKE ?" : "";
-  const values = safeSearch
-    ? [`%${safeSearch}%`, `%${safeSearch}%`]
-    : [];
-  const [rows] = await pool.execute<AccountRow[]>(
-    `SELECT ${publicAccountColumns} FROM ns_admin_accounts ${where}
-     ORDER BY status ASC, role ASC, display_name ASC LIMIT 200`,
-    values,
-  );
-  return rows.map((row) => ({
-    id: Number(row.id),
-    email: row.email,
-    displayName: row.displayName,
-    role: row.role,
-    status: row.status,
-    createdAt: String(row.createdAt),
-    lastLoginAt: row.lastLoginAt ? String(row.lastLoginAt) : null,
-  }));
+  const accounts = await prisma.dashboardAccount.findMany({
+    where: safeSearch
+      ? {
+          OR: [
+            { displayName: { contains: safeSearch } },
+            { email: { contains: safeSearch } },
+          ],
+        }
+      : undefined,
+    orderBy: [{ status: "asc" }, { role: "asc" }, { displayName: "asc" }],
+    take: 200,
+  });
+  return accounts.map((account) => {
+    const user = accountToDashboardAccount(account);
+    return {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      role: user.role,
+      status: user.status,
+      createdAt: user.createdAt,
+      lastLoginAt: user.lastLoginAt,
+    };
+  });
 }
 
 export async function createFirstDashboardAdmin(input: {
@@ -113,59 +107,39 @@ export async function createFirstDashboardAdmin(input: {
   email: string;
   passwordHash: string;
 }): Promise<DashboardAccount> {
-  const connection = await pool.getConnection();
-  let lockAcquired = false;
   try {
-    const [lockRows] = await connection.query<RowDataPacket[]>(
-      "SELECT GET_LOCK('newssquare_dashboard_bootstrap', 10) AS acquired",
-    );
-    lockAcquired = Number(lockRows[0]?.acquired) === 1;
-    if (!lockAcquired) {
-      throw new Error("Dashboard setup is currently in progress. Try again.");
-    }
-
-    await connection.beginTransaction();
-    const [existing] = await connection.query<RowDataPacket[]>(
-      "SELECT id FROM ns_admin_accounts LIMIT 1 FOR UPDATE",
-    );
-    if (existing.length > 0) {
+    return await prisma.$transaction(async (tx) => {
+      if ((await tx.dashboardAccount.count()) > 0) {
+        throw new Error("Dashboard setup has already been completed.");
+      }
+      const account = await tx.dashboardAccount.create({
+        data: {
+          email: input.email.trim().toLocaleLowerCase("en-US"),
+          displayName: input.displayName.trim(),
+          passwordHash: input.passwordHash,
+          role: "super_admin",
+          status: "active",
+          bootstrapKey: 1,
+        },
+      });
+      await recordAdminEventOnConnection(tx, {
+        actorId: account.id,
+        action: "admin.bootstrap",
+        entityType: "user",
+        entityId: account.id,
+        summary: "Initial Super Admin account created.",
+        href: "/admin/users",
+      });
+      return accountToDashboardAccount(account);
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
       throw new Error("Dashboard setup has already been completed.");
     }
-    const email = input.email.trim().toLocaleLowerCase("en-US");
-    const [result] = await connection.execute(
-      `INSERT INTO ns_admin_accounts
-       (email, display_name, password_hash, role, status)
-       VALUES (?, ?, ?, 'super_admin', 'active')`,
-      [email, input.displayName.trim(), input.passwordHash],
-    );
-    if (!("insertId" in result)) {
-      throw new Error("The first administrator could not be created.");
-    }
-    const id = Number(result.insertId);
-    await recordAdminEventOnConnection(connection, {
-      actorId: id,
-      action: "admin.bootstrap",
-      entityType: "user",
-      entityId: id,
-      summary: "Initial Super Admin account created.",
-      href: "/admin/users",
-    });
-    await connection.commit();
-    const account = await getActiveDashboardAccount(id);
-    if (!account) {
-      throw new Error("The new administrator could not be loaded.");
-    }
-    return account;
-  } catch (error) {
-    await connection.rollback();
     throw error;
-  } finally {
-    if (lockAcquired) {
-      await connection.query(
-        "SELECT RELEASE_LOCK('newssquare_dashboard_bootstrap')",
-      );
-    }
-    connection.release();
   }
 }
 
@@ -178,41 +152,27 @@ export async function createDashboardUser(
     role: DashboardRole;
   },
 ): Promise<number> {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [result] = await connection.execute(
-      `INSERT INTO ns_admin_accounts
-       (email, display_name, password_hash, role, status)
-       VALUES (?, ?, ?, ?, 'active')`,
-      [
-        input.email.trim().toLocaleLowerCase("en-US"),
-        input.displayName.trim(),
-        input.passwordHash,
-        input.role,
-      ],
-    );
-    if (!("insertId" in result)) {
-      throw new Error("The dashboard account could not be created.");
-    }
-    const id = Number(result.insertId);
-    await recordAdminEventOnConnection(connection, {
+  return prisma.$transaction(async (tx) => {
+    const account = await tx.dashboardAccount.create({
+      data: {
+        email: input.email.trim().toLocaleLowerCase("en-US"),
+        displayName: input.displayName.trim(),
+        passwordHash: input.passwordHash,
+        role: input.role,
+        status: "active",
+      },
+    });
+    await recordAdminEventOnConnection(tx, {
       actorId,
       action: "user.created",
       entityType: "user",
-      entityId: id,
+      entityId: account.id,
       summary: `Created dashboard account for ${input.displayName.trim()}.`,
       details: { role: input.role },
       href: "/admin/users",
     });
-    await connection.commit();
-    return id;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+    return account.id;
+  });
 }
 
 export async function updateDashboardUser(
@@ -220,75 +180,74 @@ export async function updateDashboardUser(
   id: number,
   input: { role: DashboardRole; status: DashboardAccountStatus },
 ): Promise<void> {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [activeSuperAdmins] = await connection.query<RowDataPacket[]>(
-      `SELECT id FROM ns_admin_accounts
-       WHERE role = 'super_admin' AND status = 'active' FOR UPDATE`,
-    );
-    const [rows] = await connection.execute<RowDataPacket[]>(
-      `SELECT role, status FROM ns_admin_accounts WHERE id = ? FOR UPDATE`,
-      [id],
-    );
-    const account = rows[0];
-    if (!account) {
-      throw new Error("The dashboard account was not found.");
-    }
-    if (account.role === "super_admin" && account.status === "active") {
+  await prisma.$transaction(
+    async (tx) => {
+      const activeSuperAdmins = await tx.dashboardAccount.count({
+        where: { role: "super_admin", status: "active" },
+      });
+      const account = await tx.dashboardAccount.findUnique({ where: { id } });
+      if (!account) {
+        throw new Error("The dashboard account was not found.");
+      }
       if (
-        activeSuperAdmins.length <= 1 &&
+        account.role === "super_admin" &&
+        account.status === "active" &&
+        activeSuperAdmins <= 1 &&
         (input.role !== "super_admin" || input.status !== "active")
       ) {
         throw new Error("At least one active Super Admin must remain.");
       }
-    }
-    await connection.execute(
-      `UPDATE ns_admin_accounts
-       SET role = ?, status = ?, session_version = session_version + 1
-       WHERE id = ?`,
-      [input.role, input.status, id],
-    );
-    const changes: string[] = [];
-    if (account.role !== input.role) {
-      changes.push(`role changed to ${input.role === "admin" ? "Admin" : "Super Admin"}`);
-    }
-    if (account.status !== input.status) {
-      changes.push(input.status === "active" ? "account reactivated" : "account disabled");
-    }
-    await recordAdminEventOnConnection(connection, {
-      actorId,
-      action: "user.access_updated",
-      entityType: "user",
-      entityId: id,
-      summary: changes.length ? `Account ${changes.join(" and ")}.` : "Account access saved.",
-      details: { role: input.role, status: input.status },
-      href: `/admin/users/${id}`,
-    });
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+      await tx.dashboardAccount.update({
+        where: { id },
+        data: {
+          role: input.role,
+          status: input.status,
+          sessionVersion: { increment: 1 },
+        },
+      });
+      const changes: string[] = [];
+      if (account.role !== input.role) {
+        changes.push(
+          `role changed to ${input.role === "admin" ? "Admin" : "Super Admin"}`,
+        );
+      }
+      if (account.status !== input.status) {
+        changes.push(
+          input.status === "active" ? "account reactivated" : "account disabled",
+        );
+      }
+      await recordAdminEventOnConnection(tx, {
+        actorId,
+        action: "user.access_updated",
+        entityType: "user",
+        entityId: id,
+        summary: changes.length
+          ? `Account ${changes.join(" and ")}.`
+          : "Account access saved.",
+        details: { role: input.role, status: input.status },
+        href: `/admin/users/${id}`,
+      });
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+  );
 }
 
 export async function recordDashboardLogin(
   account: DashboardAccount,
 ): Promise<number> {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [result] = await connection.execute(
-      `UPDATE ns_admin_accounts SET last_login_at = UTC_TIMESTAMP()
-       WHERE id = ? AND status = 'active' AND session_version = ?`,
-      [account.id, account.sessionVersion],
-    );
-    if (!("affectedRows" in result) || result.affectedRows !== 1) {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.dashboardAccount.updateMany({
+      where: {
+        id: account.id,
+        status: "active",
+        sessionVersion: account.sessionVersion,
+      },
+      data: { lastLoginAt: new Date() },
+    });
+    if (result.count !== 1) {
       throw new Error("This dashboard account is no longer active.");
     }
-    await recordAdminEventOnConnection(connection, {
+    await recordAdminEventOnConnection(tx, {
       actorId: account.id,
       action: "auth.login",
       entityType: "security",
@@ -296,18 +255,12 @@ export async function recordDashboardLogin(
       summary: `${account.displayName} signed in.`,
       notify: false,
     });
-    await connection.commit();
     return account.sessionVersion;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  });
 }
 
 export async function recordFailedDashboardLogin(): Promise<void> {
-  await recordAdminEventOnConnectionOutsideTransaction({
+  await recordAdminEvent({
     actorId: null,
     action: "auth.login_failed",
     entityType: "security",
@@ -316,45 +269,28 @@ export async function recordFailedDashboardLogin(): Promise<void> {
   });
 }
 
-async function recordAdminEventOnConnectionOutsideTransaction(event: {
-  actorId: number | null;
-  action: string;
-  entityType: string;
-  summary: string;
-  notify: false;
-}) {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    await recordAdminEventOnConnection(connection, event);
-    await connection.commit();
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
-}
-
 export async function changeDashboardPassword(
   userId: number,
   currentSessionVersion: number,
   passwordHash: string,
 ): Promise<number> {
-  const connection = await pool.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [result] = await connection.execute(
-      `UPDATE ns_admin_accounts
-       SET password_hash = ?, password_changed_at = UTC_TIMESTAMP(),
-           session_version = session_version + 1
-       WHERE id = ? AND status = 'active' AND session_version = ?`,
-      [passwordHash, userId, currentSessionVersion],
-    );
-    if (!("affectedRows" in result) || result.affectedRows !== 1) {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.dashboardAccount.updateMany({
+      where: {
+        id: userId,
+        status: "active",
+        sessionVersion: currentSessionVersion,
+      },
+      data: {
+        passwordHash,
+        passwordChangedAt: new Date(),
+        sessionVersion: { increment: 1 },
+      },
+    });
+    if (result.count !== 1) {
       throw new Error("Your session changed. Sign in again and retry.");
     }
-    await recordAdminEventOnConnection(connection, {
+    await recordAdminEventOnConnection(tx, {
       actorId: userId,
       action: "auth.password_changed",
       entityType: "security",
@@ -362,12 +298,6 @@ export async function changeDashboardPassword(
       summary: "Dashboard password changed.",
       notify: false,
     });
-    await connection.commit();
     return currentSessionVersion + 1;
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
-  }
+  });
 }
