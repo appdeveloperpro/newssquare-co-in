@@ -17,8 +17,12 @@ does not query WordPress tables at runtime.
 4. If migrating existing content, import `newssquareco_wp527.sql` into a
    separate staging database, confirm `LEGACY_DATABASE_URL` points to it, and
    run `npm run db:import-wordpress`. The importer copies posts, categories,
-   tags, featured images, and the existing banner slides. It refuses to run
-   when the new database already contains app content.
+   tags, featured images, and the existing banner slides. Scheduled WordPress
+   posts are imported as drafts because this app does not run a publishing
+   scheduler. If the source database also contains all three `ns_admin_*`
+   tables from an existing News Square install, the importer also copies
+   dashboard accounts, activity, and notifications. It refuses to run when the
+   new database already contains app data.
 5. Run `npm run dev`, then open <http://localhost:3000>. On the first visit to
    `/admin`, create the first Super Admin with the configured bootstrap key.
 
@@ -33,9 +37,12 @@ live site unless you are intentionally performing the one-time import.
 To migrate the existing news, restore the WordPress SQL dump into a separate
 staging database accessible from your development machine, set
 `LEGACY_DATABASE_URL` to that staging database and `DATABASE_URL` to the
-empty Hostinger database, then run `npm run db:import-wordpress` once. The
-importer does not copy WordPress users, plugin tables, comments, or backups.
-The first dashboard administrator is created through `/admin` after deploy.
+empty Hostinger database, then run `npm run db:import-wordpress` once. If
+preserving existing dashboard accounts is required, the source must also
+contain `ns_admin_accounts`, `ns_admin_activity`, and
+`ns_admin_notifications`; the WordPress dump alone does not include them.
+Otherwise, create the first dashboard administrator through `/admin` after
+deploy. WordPress users, plugin tables, comments, and backups are not imported.
 
 ## Features
 
@@ -45,3 +52,5 @@ The first dashboard administrator is created through `/admin` after deploy.
 - Signed HTTP-only admin sessions expire after eight hours. Access changes and
   password changes revoke active sessions. Dashboard activity and notifications
   are retained for 90 days.
+
+Run `npm run test:import` to test WordPress date and status conversion.

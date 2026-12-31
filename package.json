@@ -10,7 +10,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
-    "db:import-wordpress": "node scripts/import-wordpress.mjs"
+    "db:import-wordpress": "node scripts/import-wordpress.mjs",
+    "test:import": "node --test scripts/import-wordpress.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.0",

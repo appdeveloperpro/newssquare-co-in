@@ -1,41 +1,23 @@
 import "dotenv/config";
 import mysql from "mysql2/promise";
 import { PrismaClient } from "@prisma/client";
+import {
+  mapWordPressStatus,
+  parseLegacyUtcDate,
+  parseNullableLegacyUtcDate,
+  parseWordPressPublishedAt,
+} from "./import-wordpress-utils.mjs";
 
 const prisma = new PrismaClient();
 const legacyUrl = process.env.LEGACY_DATABASE_URL;
 
 if (!legacyUrl) {
-  throw new Error("Set LEGACY_DATABASE_URL to the imported WordPress database.");
+  throw new Error("Set LEGACY_DATABASE_URL to the imported source database.");
 }
-
-const supportedStatuses = new Set([
-  "publish",
-  "draft",
-  "pending",
-  "private",
-  "trash",
-]);
 
 function safeSlug(value, fallback) {
   const slug = String(value ?? "").trim().slice(0, 191);
   return slug || fallback;
-}
-
-function dateValue(gmtValue, localValue) {
-  for (const value of [gmtValue, localValue]) {
-    if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)) {
-      continue;
-    }
-    if (value.startsWith("0000-")) {
-      continue;
-    }
-    const date = new Date(`${value.replace(" ", "T")}Z`);
-    if (!Number.isNaN(date.getTime())) {
-      return date;
-    }
-  }
-  return new Date();
 }
 
 async function loadSource(connection, source) {
@@ -74,12 +56,133 @@ async function loadSource(connection, source) {
   };
 }
 
+function prismaInt(value, label) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 0 || number > 2_147_483_647) {
+    throw new Error(`${label} is outside the Prisma MySQL Int range.`);
+  }
+  return number;
+}
+
+async function loadDashboardData(connection) {
+  const expectedTables = [
+    "ns_admin_accounts",
+    "ns_admin_activity",
+    "ns_admin_notifications",
+  ];
+  const [tableRows] = await connection.query(
+    `SELECT TABLE_NAME AS tableName FROM information_schema.tables
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME IN (?, ?, ?)`,
+    expectedTables,
+  );
+  const foundTables = new Set(tableRows.map((row) => row.tableName));
+  if (foundTables.size === 0) {
+    return null;
+  }
+  if (expectedTables.some((tableName) => !foundTables.has(tableName))) {
+    throw new Error(
+      "The source contains an incomplete dashboard schema. Restore all ns_admin tables before importing.",
+    );
+  }
+
+  const [accountRows, activityRows, notificationRows] = await Promise.all([
+    connection.query(`
+      SELECT id, email, display_name AS displayName,
+        password_hash AS passwordHash, role, status,
+        session_version AS sessionVersion, created_at AS createdAt,
+        updated_at AS updatedAt, last_login_at AS lastLoginAt,
+        password_changed_at AS passwordChangedAt
+      FROM ns_admin_accounts ORDER BY id
+    `).then(([rows]) => rows),
+    connection.query(`
+      SELECT id, actor_user_id AS actorId, action,
+        entity_type AS entityType, entity_id AS entityId,
+        summary, details, created_at AS createdAt
+      FROM ns_admin_activity ORDER BY id
+    `).then(([rows]) => rows),
+    connection.query(`
+      SELECT id, recipient_user_id AS recipientUserId,
+        actor_user_id AS actorUserId, event_type AS eventType,
+        title, message, href, created_at AS createdAt, read_at AS readAt
+      FROM ns_admin_notifications ORDER BY id
+    `).then(([rows]) => rows),
+  ]);
+  const accounts = accountRows.map((row) => {
+    if (
+      (row.role !== "admin" && row.role !== "super_admin") ||
+      (row.status !== "active" && row.status !== "disabled")
+    ) {
+      throw new Error(`Dashboard account ${row.id} has an unsupported role or status.`);
+    }
+    return {
+      id: prismaInt(row.id, "Dashboard account ID"),
+      email: String(row.email),
+      displayName: String(row.displayName),
+      passwordHash: String(row.passwordHash),
+      role: row.role,
+      status: row.status,
+      sessionVersion: prismaInt(row.sessionVersion, "Session version"),
+      createdAt: parseLegacyUtcDate(row.createdAt, "Dashboard account createdAt"),
+      updatedAt: parseLegacyUtcDate(row.updatedAt, "Dashboard account updatedAt"),
+      lastLoginAt: parseNullableLegacyUtcDate(
+        row.lastLoginAt,
+        "Dashboard account lastLoginAt",
+      ),
+      passwordChangedAt: parseLegacyUtcDate(
+        row.passwordChangedAt,
+        "Dashboard account passwordChangedAt",
+      ),
+    };
+  });
+  const activities = activityRows.map((row) => ({
+    id: prismaInt(row.id, "Dashboard activity ID"),
+    actorId:
+      row.actorId === null
+        ? null
+        : prismaInt(row.actorId, "Dashboard activity actor ID"),
+    action: String(row.action),
+    entityType: String(row.entityType),
+    entityId: row.entityId === null ? null : String(row.entityId),
+    summary: String(row.summary),
+    details: row.details === null ? null : String(row.details),
+    createdAt: parseLegacyUtcDate(row.createdAt, "Dashboard activity createdAt"),
+  }));
+  const notifications = notificationRows.map((row) => ({
+    id: prismaInt(row.id, "Dashboard notification ID"),
+    recipientUserId: prismaInt(
+      row.recipientUserId,
+      "Dashboard notification recipient ID",
+    ),
+    actorUserId:
+      row.actorUserId === null
+        ? null
+        : prismaInt(row.actorUserId, "Dashboard notification actor ID"),
+    eventType: String(row.eventType),
+    title: String(row.title),
+    message: String(row.message),
+    href: String(row.href),
+    createdAt: parseLegacyUtcDate(
+      row.createdAt,
+      "Dashboard notification createdAt",
+    ),
+    readAt: parseNullableLegacyUtcDate(
+      row.readAt,
+      "Dashboard notification readAt",
+    ),
+  }));
+  return { accounts, activities, notifications };
+}
+
 async function main() {
   const targetCounts = await Promise.all([
     prisma.post.count(),
     prisma.category.count(),
     prisma.tag.count(),
     prisma.bannerSlide.count(),
+    prisma.dashboardAccount.count(),
+    prisma.dashboardActivity.count(),
+    prisma.dashboardNotification.count(),
   ]);
   if (targetCounts.some((count) => count !== 0)) {
     throw new Error(
@@ -87,12 +190,16 @@ async function main() {
     );
   }
 
-  const legacy = await mysql.createConnection(legacyUrl);
+  const legacy = await mysql.createConnection({
+    uri: legacyUrl,
+    dateStrings: true,
+  });
   try {
     const sources = await Promise.all([
       loadSource(legacy, "wp"),
       loadSource(legacy, "wpos"),
     ]);
+    const dashboard = await loadDashboardData(legacy);
     let importedPostId =
       sources.reduce(
         (maximum, source) =>
@@ -105,9 +212,19 @@ async function main() {
 
     await prisma.$transaction(
       async (tx) => {
+        if (dashboard?.accounts.length) {
+          await tx.dashboardAccount.createMany({ data: dashboard.accounts });
+        }
+        if (dashboard?.activities.length) {
+          await tx.dashboardActivity.createMany({ data: dashboard.activities });
+        }
+        if (dashboard?.notifications.length) {
+          await tx.dashboardNotification.createMany({
+            data: dashboard.notifications,
+          });
+        }
+
         for (const data of sources) {
-          const categoryIds = new Map();
-          const tagIds = new Map();
           const postTerms = new Map();
 
           for (const term of data.terms) {
@@ -129,9 +246,6 @@ async function main() {
               },
               update: {},
             });
-            const termMap = taxonomy === "category" ? categoryIds : tagIds;
-            termMap.set(legacyTermId, row.id);
-
             if (term.legacyPostId !== null) {
               const postId = Number(term.legacyPostId);
               const assigned = postTerms.get(postId) ?? {
@@ -148,9 +262,11 @@ async function main() {
           for (const post of data.posts) {
             const legacyId = Number(post.legacyId);
             const assigned = postTerms.get(legacyId);
-            const status = supportedStatuses.has(String(post.status))
-              ? String(post.status)
-              : "draft";
+            const status = mapWordPressStatus(
+              String(post.status),
+              data.source,
+              legacyId,
+            );
             await tx.post.create({
               data: {
                 id: importedPostId++,
@@ -163,9 +279,11 @@ async function main() {
                   String(post.excerpt ?? "") ||
                   String(post.content ?? "").slice(0, 2400),
                 status,
-                publishedAt: dateValue(
+                publishedAt: parseWordPressPublishedAt(
                   post.publishedAtGmt,
                   post.publishedAtLocal,
+                  data.source,
+                  legacyId,
                 ),
                 imageUrl: post.imageUrl ? String(post.imageUrl) : null,
                 categories: {
@@ -205,6 +323,13 @@ async function main() {
   }
 
   console.log("Imported WordPress posts, categories, tags, and banner slides.");
+  if (dashboard) {
+    console.log(
+      `Also imported ${dashboard.accounts.length} dashboard accounts, ${dashboard.activities.length} activity items, and ${dashboard.notifications.length} notifications.`,
+    );
+  } else {
+    console.log("No existing dashboard tables were found in the source database.");
+  }
 }
 
 main()
