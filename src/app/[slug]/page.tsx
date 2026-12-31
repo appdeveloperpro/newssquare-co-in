@@ -3,18 +3,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { ShareNews } from "../../../components/ShareNews";
-import { SiteFooter, SiteHeader } from "../../../components/SiteChrome";
+import { ShareNews } from "../components/ShareNews";
+import { SiteFooter, SiteHeader } from "../components/SiteChrome";
 import {
   displayTermName,
   formatPublishedDate,
   getLatestPosts,
-  getNewsPost,
+  getNewsPostByUrlSlug,
   getTaxonomyTerms,
   newsPostHref,
   newsTermHref,
   truncateText,
-} from "../../../lib/news";
+} from "../lib/news";
 import {
   absoluteSiteUrl,
   defaultSocialImage,
@@ -22,21 +22,14 @@ import {
   siteOrigin,
   twitterSite,
   serializeJsonLd,
-} from "../../../lib/seo";
+} from "../lib/seo";
 
-type ArticleParams = Promise<{ source: string; id: string }>;
+type ArticleParams = Promise<{ slug: string }>;
 
 async function getArticle(params: ArticleParams) {
   await connection();
-  const { source: sourceParam, id: idParam } = await params;
-  if (sourceParam !== "wp" && sourceParam !== "wpos") {
-    notFound();
-  }
-  const id = Number.parseInt(idParam, 10);
-  if (!Number.isSafeInteger(id) || id < 1 || String(id) !== idParam) {
-    notFound();
-  }
-  const post = await getNewsPost(sourceParam, id);
+  const { slug } = await params;
+  const post = await getNewsPostByUrlSlug(slug);
   if (!post) {
     notFound();
   }

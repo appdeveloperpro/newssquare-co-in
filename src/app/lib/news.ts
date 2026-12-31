@@ -19,6 +19,7 @@ export type NewsPost = {
   id: number;
   source: NewsSource;
   slug: string;
+  urlSlug: string;
   title: string;
   excerpt: string;
   publishedAt: string;
@@ -52,12 +53,81 @@ const postListSelection = {
   tags: { select: { name: true, slug: true } },
 } as const;
 
+const reservedRootSlugs = new Set([
+  "admin",
+  "api",
+  "contact",
+  "disclaimer",
+  "news",
+  "privacy-policy",
+  "terms-and-conditions",
+  "robots.txt",
+  "sitemap.xml",
+  "manifest.webmanifest",
+  "icon.svg",
+  "opengraph-image",
+  "apple-icon",
+  "favicon.ico",
+  "_next",
+  "file.svg",
+  "globe.svg",
+  "next.svg",
+  "vercel.svg",
+  "window.svg",
+]);
+
 function decodeSlug(slug: string): string {
   try {
     return decodeURIComponent(slug);
   } catch {
     return slug;
   }
+}
+
+function decodePercentRuns(value: string): string {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+    for (let end = encoded.length; end > 0; end -= 3) {
+      try {
+        return decodeURIComponent(encoded.slice(0, end));
+      } catch {
+        continue;
+      }
+    }
+    return "";
+  });
+}
+
+function decodePermalinkSlug(slug: string): string {
+  let decoded = slug;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const next = decodePercentRuns(decoded);
+    if (
+      next === decoded ||
+      next.includes("/") ||
+      next.includes("\\")
+    ) {
+      break;
+    }
+    decoded = next;
+  }
+  return decoded.replace(/%(?:[0-9a-f])?$/i, "").normalize("NFC");
+}
+
+function permalinkSlugCandidates(slug: string): string[] {
+  const candidates = new Set([slug]);
+  let encoded = slug;
+  for (let depth = 0; depth < 3; depth += 1) {
+    encoded = encodeURIComponent(encoded);
+    candidates.add(encoded);
+  }
+  return [...candidates];
+}
+
+function permalinkSlug(slug: string, id: number, collision: boolean): string {
+  const decodedSlug = decodePermalinkSlug(slug);
+  return collision || reservedRootSlugs.has(decodedSlug.toLowerCase())
+    ? `${decodedSlug}-${id}`
+    : decodedSlug;
 }
 
 function safeSource(value: string): NewsSource {
@@ -112,6 +182,7 @@ function toNewsPost(post: {
     id: post.id,
     source: safeSource(post.source),
     slug: decodeSlug(post.slug),
+    urlSlug: permalinkSlug(post.slug, post.id, false),
     title: post.title,
     excerpt: plainText(post.excerpt || post.title),
     publishedAt: post.publishedAt.toISOString(),
@@ -130,6 +201,58 @@ function toNewsPost(post: {
       count: 0,
     })),
   };
+}
+
+export async function getPublicUrlSlugs(
+  posts: { id: number; slug: string }[],
+): Promise<Map<number, string>> {
+  const matchingPublishedSlugs = posts.length
+    ? await prisma.post.findMany({
+        where: {
+          status: "publish",
+          slug: { in: [...new Set(posts.map((post) => post.slug))] },
+        },
+        select: { slug: true },
+      })
+    : [];
+  const counts = new Map<string, number>();
+  for (const post of matchingPublishedSlugs) {
+    const key = decodePermalinkSlug(post.slug).toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return new Map(
+    posts.map((post) => {
+      const key = decodePermalinkSlug(post.slug).toLowerCase();
+      return [
+        post.id,
+        permalinkSlug(post.slug, post.id, (counts.get(key) ?? 0) > 1),
+      ];
+    }),
+  );
+}
+
+async function toPublicNewsPosts<
+  TPost extends {
+    id: number;
+    source: string;
+    slug: string;
+    title: string;
+    excerpt: string;
+    publishedAt: Date;
+    updatedAt: Date;
+    imageUrl: string | null;
+    categories: { name: string; slug: string }[];
+    tags: { name: string; slug: string }[];
+  },
+>(posts: TPost[]): Promise<NewsPost[]> {
+  const urlSlugs = await getPublicUrlSlugs(posts);
+  return posts.map((post) => {
+    const newsPost = toNewsPost(post);
+    return {
+      ...newsPost,
+      urlSlug: urlSlugs.get(post.id) ?? permalinkSlug(post.slug, post.id, false),
+    };
+  });
 }
 
 function postFilterWhere(filter?: PostFilter) {
@@ -199,7 +322,7 @@ export async function getNewsPage(
     prisma.post.count({ where }),
   ]);
   return {
-    posts: rows.map(toNewsPost),
+    posts: await toPublicNewsPosts(rows),
     total,
     page: safePage,
     pageSize,
@@ -214,7 +337,7 @@ export async function getLatestPosts(limit = 8): Promise<NewsPost[]> {
     take: safeLimit,
     select: postListSelection,
   });
-  return rows.map(toNewsPost);
+  return toPublicNewsPosts(rows);
 }
 
 export async function getCategoryPosts(
@@ -233,7 +356,7 @@ export async function getCategoryPosts(
     take: safeLimit,
     select: postListSelection,
   });
-  return rows.map(toNewsPost);
+  return toPublicNewsPosts(rows);
 }
 
 export async function getHotelBannerSlides(): Promise<BannerImage[]> {
@@ -269,8 +392,9 @@ export const getNewsPost = cache(async function getNewsPost(
   if (!post) {
     return null;
   }
+  const [publicPost] = await toPublicNewsPosts([post]);
   return {
-    ...toNewsPost(post),
+    ...publicPost,
     content: sanitizeHtml(post.content, {
       allowedTags: [
         ...sanitizeHtml.defaults.allowedTags,
@@ -297,8 +421,57 @@ export const getNewsPost = cache(async function getNewsPost(
   };
 });
 
-export function newsPostHref(post: Pick<NewsPost, "source" | "id">): string {
-  return `/news/${post.source}/${post.id}`;
+export const getNewsPostByUrlSlug = cache(
+  async (urlSlug: string): Promise<(NewsPost & { content: string }) | null> => {
+    const decodedUrlSlug = decodePermalinkSlug(urlSlug);
+    const slugCandidates = permalinkSlugCandidates(decodedUrlSlug);
+    const rows = await prisma.post.findMany({
+      where: {
+        status: "publish",
+        OR: slugCandidates.map((candidate) => ({
+          slug: { startsWith: candidate },
+        })),
+      },
+      include: {
+        categories: { select: { name: true, slug: true } },
+        tags: { select: { name: true, slug: true } },
+      },
+    });
+    const candidates = await toPublicNewsPosts(rows);
+    const matchingPost = candidates.find(
+      (post) => post.urlSlug === decodedUrlSlug,
+    );
+    if (matchingPost) {
+      return getNewsPost(matchingPost.source, matchingPost.id);
+    }
+
+    const suffixedId = /-(\d+)$/.exec(decodedUrlSlug);
+    if (!suffixedId) {
+      return null;
+    }
+    const id = Number(suffixedId[1]);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return null;
+    }
+    const post = await prisma.post.findUnique({
+      where: { id },
+      include: {
+        categories: { select: { name: true, slug: true } },
+        tags: { select: { name: true, slug: true } },
+      },
+    });
+    if (!post || post.status !== "publish") {
+      return null;
+    }
+    const [candidate] = await toPublicNewsPosts([post]);
+    return candidate.urlSlug === decodedUrlSlug
+      ? getNewsPost(candidate.source, candidate.id)
+      : null;
+  },
+);
+
+export function newsPostHref(post: Pick<NewsPost, "urlSlug">): string {
+  return `/${encodeURIComponent(post.urlSlug)}`;
 }
 
 export function newsTermHref(term: Pick<NewsTerm, "taxonomy" | "slug">): string {

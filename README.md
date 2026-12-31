@@ -65,6 +65,9 @@ deploy. WordPress users, plugin tables, comments, and backups are not imported.
 ## Features
 
 - Public news listings, article pages, category/tag filters, and banner slides.
+- Public articles use root-level permalinks (`/<post-slug>`); duplicate or
+  reserved slugs receive a numeric suffix. Previous `/news/<source>/<id>`
+  article URLs permanently redirect to the root-level permalink.
 - Per-article canonical, Open Graph, Twitter Card, and NewsArticle metadata;
   sitemap, robots rules, and branded web/app icons.
 - Facebook, WhatsApp, X, and LinkedIn share links on each article. Instagram

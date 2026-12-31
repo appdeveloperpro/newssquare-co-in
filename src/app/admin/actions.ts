@@ -106,6 +106,7 @@ export async function saveAdminPost(
   revalidatePath("/");
   revalidatePath("/news");
   revalidatePath(`/news/${source}/${savedId}`);
+  revalidatePath("/[slug]", "page");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
   redirect("/admin/posts?saved=1");
