@@ -41,6 +41,20 @@ export function PostEditor({ post }: { post: AdminPostEditorData }) {
                 defaultValue={post.slug}
               />
             </div>
+            <div className="admin-field">
+              <label htmlFor="post-image-url">Featured image URL</label>
+              <input
+                id="post-image-url"
+                name="image-url"
+                type="url"
+                maxLength={2048}
+                placeholder="https://example.com/image.jpg"
+                defaultValue={post.imageUrl ?? ""}
+              />
+              <span className="admin-field-hint">
+                Use a public HTTP or HTTPS image URL. Leave blank to remove it.
+              </span>
+            </div>
           </section>
 
           <section className="admin-panel admin-editor-panel">

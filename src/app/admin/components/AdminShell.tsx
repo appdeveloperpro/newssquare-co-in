@@ -57,8 +57,8 @@ export function AdminShell({
         <div className="admin-sidebar-bottom">
           <span className="admin-db-dot" />
           <span>
-            <strong>Local database</strong>
-            <small>XAMPP · Connected</small>
+            <strong>News database</strong>
+            <small>Configured storage</small>
           </span>
         </div>
       </aside>
@@ -72,7 +72,7 @@ export function AdminShell({
           <div className="admin-top-actions">
             <span className="admin-local-badge">
               <span className="admin-db-dot" />
-              Local workspace
+              Newsroom workspace
             </span>
             <AdminNotifications />
             <Link className="admin-current-user" href="/admin/security">

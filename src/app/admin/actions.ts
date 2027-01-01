@@ -56,19 +56,16 @@ export async function saveAdminPost(
 
   const source = safeSource(formString(data, "source", 8));
   const rawId = formString(data, "id", 20);
-  const id = rawId ? Number(rawId) : 0;
+  const isNewPost = rawId === "";
+  const id = isNewPost ? 0 : Number(rawId);
   const title = formString(data, "title", 500);
   const content = formString(data, "content", 300_000, false);
   const excerpt = formString(data, "excerpt", 2_000);
   const statusValue = formString(data, "status", 20);
-  const status =
-    statusValue === "publish" ||
-    statusValue === "pending" ||
-    statusValue === "private"
-      ? statusValue
-      : "draft";
+  const status = statusValue;
   const slugInput = formString(data, "slug", 200);
   const slug = createSlug(slugInput || title);
+  const imageUrlInput = formString(data, "image-url", 2049);
   const categoryIds = data
     .getAll("categories")
     .filter((value): value is string => typeof value === "string")
@@ -83,8 +80,19 @@ export async function saveAdminPost(
     .map((tag) => tag.trim())
     .filter(Boolean);
 
+  if (!isNewPost && (!Number.isSafeInteger(id) || id < 1)) {
+    return { error: "लेख पहचान मान्य नहीं है। कृपया फिर से प्रयास करें।" };
+  }
   if (!title) {
     return { error: "शीर्षक आवश्यक है। कृपया एक शीर्षक लिखें।" };
+  }
+  if (
+    status !== "draft" &&
+    status !== "pending" &&
+    status !== "publish" &&
+    status !== "private"
+  ) {
+    return { error: "कृपया लेख की मान्य स्थिति चुनें।" };
   }
   if (!slug) {
     return { error: "इस शीर्षक से URL नहीं बन सका। कृपया शीर्षक या URL बदलें।" };
@@ -92,12 +100,28 @@ export async function saveAdminPost(
   if (content.length > 250_000) {
     return { error: "लेख बहुत लंबा है। कृपया सामग्री को 250,000 अक्षरों से कम रखें।" };
   }
+  if (imageUrlInput.length > 2048) {
+    return { error: "फ़ीचर्ड इमेज URL 2,048 अक्षरों से छोटा होना चाहिए।" };
+  }
+  let imageUrl: string | null = null;
+  if (imageUrlInput) {
+    try {
+      const parsedImageUrl = new URL(imageUrlInput);
+      if (parsedImageUrl.protocol !== "http:" && parsedImageUrl.protocol !== "https:") {
+        return { error: "फ़ीचर्ड इमेज के लिए http या https URL दें।" };
+      }
+      imageUrl = parsedImageUrl.href;
+    } catch {
+      return { error: "फ़ीचर्ड इमेज के लिए मान्य URL दें।" };
+    }
+  }
 
   const savedId = await updateAdminPost(user.id, source, id, {
     title,
     slug,
     content,
     excerpt,
+    imageUrl,
     status,
     categoryIds,
     categoryNames,
@@ -107,6 +131,7 @@ export async function saveAdminPost(
   revalidatePath("/news");
   revalidatePath(`/news/${source}/${savedId}`);
   revalidatePath("/[slug]", "page");
+  revalidatePath("/sitemap.xml");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
   redirect("/admin/posts?saved=1");
@@ -125,6 +150,8 @@ export async function trashAdminPost(data: FormData): Promise<void> {
   await moveAdminPostToTrash(user.id, source, id);
   revalidatePath("/");
   revalidatePath("/news");
+  revalidatePath("/[slug]", "page");
+  revalidatePath("/sitemap.xml");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
   redirect("/admin/posts?trashed=1");

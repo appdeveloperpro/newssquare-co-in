@@ -29,6 +29,7 @@ export type AdminPostEditorData = {
   slug: string;
   content: string;
   excerpt: string;
+  imageUrl: string | null;
   status: "publish" | "draft" | "pending" | "private";
   terms: AdminTerm[];
   assignedCategoryIds: number[];
@@ -149,6 +150,7 @@ export async function getAdminPostEditor(
     slug: "",
     content: "",
     excerpt: "",
+    imageUrl: null,
     status: "draft",
     terms,
     assignedCategoryIds: [],
@@ -179,6 +181,7 @@ export async function getAdminPostEditor(
     slug: post.slug,
     content: post.content,
     excerpt: post.excerpt,
+    imageUrl: post.imageUrl,
     status:
       post.status === "publish" ||
       post.status === "pending" ||
@@ -232,6 +235,7 @@ export async function updateAdminPost(
     slug: string;
     content: string;
     excerpt: string;
+    imageUrl: string | null;
     status: "publish" | "draft" | "pending" | "private";
     categoryIds: number[];
     categoryNames: string[];
@@ -278,6 +282,7 @@ export async function updateAdminPost(
       slug: input.slug,
       content: input.content,
       excerpt: input.excerpt || input.content.slice(0, 2400),
+      imageUrl: input.imageUrl,
       status: input.status,
     };
     const post = existing
@@ -285,6 +290,9 @@ export async function updateAdminPost(
           where: { id: existing.id },
           data: {
             ...postData,
+            ...(input.status === "publish" && existing.status !== "publish"
+              ? { publishedAt: new Date() }
+              : {}),
             categories: { set: categories },
             tags: { set: tags },
           },
