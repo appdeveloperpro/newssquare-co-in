@@ -7,6 +7,7 @@ import {
 } from "../lib/admin-auth";
 import {
   moveAdminPostToTrash,
+  permanentlyDeleteAdminPost,
   restoreAdminPostFromTrash,
   updateAdminPost,
 } from "../lib/admin-data";
@@ -154,7 +155,7 @@ export async function trashAdminPost(data: FormData): Promise<void> {
   revalidatePath("/sitemap.xml");
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
-  redirect("/admin/posts?trashed=1");
+  redirect("/admin/posts?status=trash&trashed=1");
 }
 
 export async function restoreAdminPost(data: FormData): Promise<void> {
@@ -170,5 +171,27 @@ export async function restoreAdminPost(data: FormData): Promise<void> {
   await restoreAdminPostFromTrash(user.id, source, id);
   revalidatePath("/admin");
   revalidatePath("/admin/posts");
-  redirect("/admin/posts?restored=1");
+  redirect("/admin/posts?status=draft&restored=1");
+}
+
+export async function permanentlyDeleteAdminPostAction(
+  data: FormData,
+): Promise<void> {
+  const user = await getCurrentDashboardUser();
+  if (!user) {
+    redirect("/admin/login");
+  }
+  const source = safeSource(formString(data, "source", 8));
+  const id = Number(formString(data, "id", 20));
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw new Error("Invalid post ID.");
+  }
+  await permanentlyDeleteAdminPost(user.id, source, id);
+  revalidatePath("/");
+  revalidatePath("/news");
+  revalidatePath("/[slug]", "page");
+  revalidatePath("/sitemap.xml");
+  revalidatePath("/admin");
+  revalidatePath("/admin/posts");
+  redirect("/admin/posts?status=trash&deleted=1");
 }

@@ -73,9 +73,9 @@ deploy. WordPress users, plugin tables, comments, and backups are not imported.
 - Facebook, WhatsApp, X, and LinkedIn share links on each article. Instagram
   has no general web share URL, so the article offers the native device share
   menu and a copy-link action instead.
-- Admin tools for creating, editing, publishing, trashing, and restoring
-  articles, including featured-image URLs, plus dashboard accounts, activity,
-  and notifications.
+- Admin tools for creating, editing, publishing, trashing, restoring, and
+  permanently deleting trashed articles, including featured-image URLs, plus
+  dashboard accounts, activity, and notifications.
 - Signed HTTP-only admin sessions expire after eight hours. Access changes and
   password changes revoke active sessions. Dashboard activity and notifications
   are retained for 90 days.

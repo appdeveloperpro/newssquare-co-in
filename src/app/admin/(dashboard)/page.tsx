@@ -32,7 +32,7 @@ export default async function DashboardHome() {
     year: "numeric",
   }).format(now);
   const cards = [
-    { label: "Published articles", value: stats.published, icon: "↗", tone: "blue" },
+    { label: "Published articles", value: stats.published, icon: "↗", tone: "red" },
     { label: "Drafts in progress", value: stats.drafts, icon: "◷", tone: "amber" },
     { label: "Categories", value: stats.categories, icon: "▦", tone: "violet" },
     { label: "Story tags", value: stats.tags, icon: "#", tone: "green" },

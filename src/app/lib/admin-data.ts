@@ -370,3 +370,27 @@ export async function restoreAdminPostFromTrash(
     });
   });
 }
+
+export async function permanentlyDeleteAdminPost(
+  actorId: number,
+  source: NewsSource,
+  id: number,
+): Promise<void> {
+  assertSource(source);
+  await prisma.$transaction(async (tx) => {
+    const post = await findPost(tx, source, id);
+    if (!post || post.status !== "trash") {
+      throw new Error("Only trashed posts can be permanently deleted.");
+    }
+    await tx.post.delete({ where: { id: post.id } });
+    await recordAdminEventOnConnection(tx, {
+      actorId,
+      action: "content.deleted",
+      entityType: "content",
+      entityId: post.id,
+      summary: `Permanently deleted “${post.title}”.`,
+      details: { source },
+      href: "/admin/posts?status=trash",
+    });
+  });
+}

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { getAdminPosts } from "../../../lib/admin-data";
 import {
+  PermanentlyDeletePostForm,
   RestorePostForm,
   TrashPostForm,
 } from "../../components/TrashPostForm";
@@ -15,6 +16,7 @@ type SearchParams = Promise<{
   saved?: string;
   trashed?: string;
   restored?: string;
+  deleted?: string;
 }>;
 
 const statuses = ["all", "publish", "draft", "pending", "private", "trash"];
@@ -78,6 +80,11 @@ export default async function AdminPostsPage({
           Article restored as a draft.
         </p>
       )}
+      {params.deleted && (
+        <p className="admin-success-banner" role="status">
+          Article permanently deleted.
+        </p>
+      )}
 
       <section className="admin-panel">
         <div className="admin-post-toolbar">
@@ -129,12 +136,18 @@ export default async function AdminPostsPage({
               {result.posts.map((post) => (
                 <tr key={`${post.source}-${post.id}`}>
                   <td>
-                    <Link
-                      className="admin-table-title"
-                      href={`/admin/posts/${post.source}/${post.id}`}
-                    >
-                      {post.title || "Untitled article"}
-                    </Link>
+                    {post.status === "trash" ? (
+                      <span className="admin-table-title">
+                        {post.title || "Untitled article"}
+                      </span>
+                    ) : (
+                      <Link
+                        className="admin-table-title"
+                        href={`/admin/posts/${post.source}/${post.id}`}
+                      >
+                        {post.title || "Untitled article"}
+                      </Link>
+                    )}
                     <span className="admin-table-subtitle">/{post.slug}</span>
                   </td>
                   <td>{post.categories || "—"}</td>
@@ -149,17 +162,26 @@ export default async function AdminPostsPage({
                   <td>{dateLabel(post.publishedAt)}</td>
                   <td>
                     <div className="admin-row-actions">
-                      <Link
-                        className="admin-row-action"
-                        href={`/admin/posts/${post.source}/${post.id}`}
-                        aria-label={`Edit ${post.title}`}
-                      >
-                        ↗
-                      </Link>
                       {post.status === "trash" ? (
-                        <RestorePostForm source={post.source} id={post.id} />
+                        <>
+                          <RestorePostForm source={post.source} id={post.id} />
+                          <PermanentlyDeletePostForm
+                            source={post.source}
+                            id={post.id}
+                            title={post.title}
+                          />
+                        </>
                       ) : (
-                        <TrashPostForm source={post.source} id={post.id} />
+                        <>
+                          <Link
+                            className="admin-row-action"
+                            href={`/admin/posts/${post.source}/${post.id}`}
+                            aria-label={`Edit ${post.title}`}
+                          >
+                            ↗
+                          </Link>
+                          <TrashPostForm source={post.source} id={post.id} />
+                        </>
                       )}
                     </div>
                   </td>

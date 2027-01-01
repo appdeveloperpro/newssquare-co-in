@@ -64,11 +64,6 @@ export function AdminShell({
       </aside>
       <div className="admin-main">
         <header className="admin-topbar">
-          <div className="admin-breadcrumb">
-            <span>Workspace</span>
-            <span>/</span>
-            <strong>Content studio</strong>
-          </div>
           <div className="admin-top-actions">
             <span className="admin-local-badge">
               <span className="admin-db-dot" />
