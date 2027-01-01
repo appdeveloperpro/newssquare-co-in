@@ -159,7 +159,7 @@ export function truncateText(value: string, limit: number): string {
     : value;
 }
 
-function plainText(value: string): string {
+export function plainText(value: string): string {
   const text = sanitizeHtml(value, { allowedTags: [], allowedAttributes: {} })
     .replace(/\s+/g, " ")
     .trim();

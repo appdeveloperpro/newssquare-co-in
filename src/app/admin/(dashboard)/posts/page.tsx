@@ -148,7 +148,11 @@ export default async function AdminPostsPage({
                         {post.title || "Untitled article"}
                       </Link>
                     )}
-                    <span className="admin-table-subtitle">/{post.slug}</span>
+                    {post.excerpt && (
+                      <span className="admin-table-subtitle">
+                        {post.excerpt}
+                      </span>
+                    )}
                   </td>
                   <td>{post.categories || "—"}</td>
                   <td>

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { NewsSource, NewsTaxonomy } from "./news";
+import { plainText } from "./news";
 import { prisma } from "./db";
 import { recordAdminEventOnConnection } from "./admin-events";
 
@@ -9,7 +10,7 @@ export type AdminPost = {
   id: number;
   source: NewsSource;
   title: string;
-  slug: string;
+  excerpt: string;
   status: string;
   publishedAt: string;
   categories: string;
@@ -104,7 +105,15 @@ export async function getAdminPosts(options: {
       orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
-      include: { categories: { select: { name: true } } },
+      select: {
+        id: true,
+        source: true,
+        title: true,
+        excerpt: true,
+        status: true,
+        publishedAt: true,
+        categories: { select: { name: true } },
+      },
     }),
     prisma.post.count({ where }),
   ]);
@@ -113,7 +122,7 @@ export async function getAdminPosts(options: {
       id: post.id,
       source: newsSource(post.source),
       title: post.title,
-      slug: post.slug,
+      excerpt: plainText(post.excerpt),
       status: post.status,
       publishedAt: post.publishedAt.toISOString(),
       categories: post.categories.map((category) => category.name).join(", "),
