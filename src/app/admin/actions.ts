@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import {
   getCurrentDashboardUser,
 } from "../lib/admin-auth";
+import { decodePermalinkSlug } from "../lib/news";
 import {
   moveAdminPostToTrash,
   permanentlyDeleteAdminPost,
@@ -38,7 +39,7 @@ function safeSource(value: string): NewsSource {
 }
 
 function createSlug(value: string): string {
-  return value
+  return decodePermalinkSlug(value)
     .normalize("NFKC")
     .toLocaleLowerCase("hi")
     .replace(/[^\p{L}\p{N}]+/gu, "-")

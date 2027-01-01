@@ -3,6 +3,7 @@ import mysql from "mysql2/promise";
 import { PrismaClient } from "@prisma/client";
 import {
   mapWordPressStatus,
+  normalizeWordPressSlug,
   parseLegacyUtcDate,
   parseNullableLegacyUtcDate,
   parseWordPressPublishedAt,
@@ -16,11 +17,6 @@ const legacyUrl = process.env.LEGACY_DATABASE_URL;
 
 if (!legacyUrl) {
   throw new Error("Set LEGACY_DATABASE_URL to the imported source database.");
-}
-
-function safeSlug(value, fallback) {
-  const slug = String(value ?? "").trim().slice(0, 191);
-  return slug || fallback;
 }
 
 async function loadSource(connection, source) {
@@ -240,13 +236,13 @@ async function main() {
               where: {
                 source_slug: {
                   source: data.source,
-                  slug: safeSlug(term.slug, fallback),
+                  slug: normalizeWordPressSlug(term.slug, fallback),
                 },
               },
               create: {
                 source: data.source,
                 name: String(term.name).slice(0, 200),
-                slug: safeSlug(term.slug, fallback),
+                slug: normalizeWordPressSlug(term.slug, fallback),
               },
               update: {},
             });
@@ -276,7 +272,7 @@ async function main() {
                 id: importedPostId++,
                 source: data.source,
                 legacyId,
-                slug: safeSlug(post.slug, `article-${legacyId}`),
+                slug: normalizeWordPressSlug(post.slug, `article-${legacyId}`),
                 title: String(post.title ?? "").slice(0, 500) || "Untitled article",
                 content: String(post.content ?? ""),
                 excerpt:

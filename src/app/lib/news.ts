@@ -97,7 +97,7 @@ function decodePercentRuns(value: string): string {
   });
 }
 
-function decodePermalinkSlug(slug: string): string {
+export function decodePermalinkSlug(slug: string): string {
   let decoded = slug;
   for (let depth = 0; depth < 3; depth += 1) {
     const next = decodePercentRuns(decoded);

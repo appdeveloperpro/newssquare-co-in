@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { NewsSource, NewsTaxonomy } from "./news";
-import { plainText } from "./news";
+import { decodePermalinkSlug, plainText } from "./news";
 import { prisma } from "./db";
 import { recordAdminEventOnConnection } from "./admin-events";
 
@@ -187,7 +187,7 @@ export async function getAdminPostEditor(
     ...empty,
     id: post.id,
     title: post.title,
-    slug: post.slug,
+    slug: decodePermalinkSlug(post.slug),
     content: post.content,
     excerpt: post.excerpt,
     imageUrl: post.imageUrl,

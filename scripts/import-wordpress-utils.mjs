@@ -6,6 +6,36 @@ const supportedStatuses = new Set([
   "trash",
 ]);
 
+function decodePercentRuns(value) {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+    for (let end = encoded.length; end > 0; end -= 3) {
+      try {
+        return decodeURIComponent(encoded.slice(0, end));
+      } catch {
+        continue;
+      }
+    }
+    return "";
+  });
+}
+
+export function normalizeWordPressSlug(value, fallback) {
+  let slug = String(value ?? "").trim();
+  for (let depth = 0; depth < 3; depth += 1) {
+    const decoded = decodePercentRuns(slug);
+    if (
+      decoded === slug ||
+      decoded.includes("/") ||
+      decoded.includes("\\")
+    ) {
+      break;
+    }
+    slug = decoded;
+  }
+  slug = slug.replace(/%(?:[0-9a-f])?$/i, "").normalize("NFC").slice(0, 191);
+  return slug || fallback;
+}
+
 function parseMysqlDate(value) {
   if (
     typeof value !== "string" ||
